@@ -64,14 +64,16 @@ import java.time.format.DateTimeFormatter
 /**
  * 桌面作息与闹钟预告小部件
  *
- * 支持两个响应式挡位：
- * 1. 2x3（宽3格高2格）：信息丰富的完整卡片布局，包含日期、作息状态、核心闹钟结论、原因说明与右侧大开关。
- * 2. 1x1（宽1格高1格）：紧凑精炼的双层布局，上半部分展示核心作息与响铃状态（点击打开应用），下半部分为独立的交互开关胶囊。
+ * 支持三个响应式挡位：
+ * 1. 窄高型：纵向展示日期、作息状态与临时休息开关，避免窄宽度下文字折叠。
+ * 2. 3x2（宽3格高2格）：信息丰富的完整卡片布局，包含日期、作息状态、核心闹钟结论、原因说明与右侧大开关。
+ * 3. 1x1（宽1格高1格）：紧凑精炼的双层布局，上半部分展示核心作息与响铃状态（点击打开应用），下半部分为独立的交互开关胶囊。
  */
 class HolidaySnoozeWidget : GlanceAppWidget() {
 
     companion object {
         val SMALL_1X1 = DpSize(60.dp, 60.dp)
+        val TALL_2X3 = DpSize(120.dp, 180.dp)
         val MEDIUM_3X2 = DpSize(180.dp, 100.dp)
         val KEY_LAST_UPDATE = longPreferencesKey("widget_last_update_timestamp")
     }
@@ -79,7 +81,7 @@ class HolidaySnoozeWidget : GlanceAppWidget() {
     override val stateDefinition = PreferencesGlanceStateDefinition
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(SMALL_1X1, MEDIUM_3X2)
+        setOf(SMALL_1X1, TALL_2X3, MEDIUM_3X2)
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -92,11 +94,17 @@ class HolidaySnoozeWidget : GlanceAppWidget() {
                 val data = buildHolidayWidgetData(context)
                 val size = LocalSize.current
 
-                // 尺寸判定：当尺寸为 1x1 规格时渲染专属紧凑布局，否则渲染 2x3（3宽2高）完整布局
-                if (size.width < 140.dp || size.height < 90.dp) {
-                    WidgetContent1x1(data = data)
-                } else {
-                    WidgetContent3x2(data = data)
+                // 按宽度与高度选择布局，避免窄高尺寸套用横向卡片导致文字折叠
+                when {
+                    size.width < 140.dp || size.height < 90.dp -> {
+                        WidgetContent1x1(data = data)
+                    }
+                    size.width < 180.dp -> {
+                        WidgetContent2x3(data = data)
+                    }
+                    else -> {
+                        WidgetContent3x2(data = data)
+                    }
                 }
             }
         }
@@ -365,6 +373,121 @@ private fun WidgetContent1x1(data: HolidayWidgetData) {
                         text = if (data.isTemporaryRestActive) "休 · 开" else "临时休息",
                         style = TextStyle(
                             color = btnTextColor,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 2x3（窄高型）布局
+ *
+ * 窄高尺寸使用纵向信息层级，避免横向卡片在有限宽度下把状态文字挤成竖排。
+ */
+@Composable
+private fun WidgetContent2x3(data: HolidayWidgetData) {
+    val colors = GlanceTheme.colors
+    val statusTextColor = when {
+        data.isAttentionNeeded && data.willSkipTodayAlarm -> colors.primary
+        data.isAttentionNeeded && !data.willSkipTodayAlarm -> colors.onSurface
+        else -> colors.onSurfaceVariant
+    }
+    val buttonBg = if (data.isTemporaryRestActive) colors.primary else colors.surfaceVariant
+    val buttonTextColor = if (data.isTemporaryRestActive) colors.onPrimary else colors.onSurfaceVariant
+
+    Box(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(colors.widgetBackground)
+            .cornerRadius(24.dp)
+            .padding(12.dp)
+            .clickable(actionStartActivity<MainActivity>())
+    ) {
+        Column(modifier = GlanceModifier.fillMaxSize()) {
+            Text(
+                text = data.dateTitle,
+                style = TextStyle(
+                    color = colors.onSurfaceVariant,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            )
+
+            Spacer(modifier = GlanceModifier.height(5.dp))
+
+            Box(
+                modifier = GlanceModifier
+                    .background(
+                        if (data.isAttentionNeeded) colors.primaryContainer
+                        else colors.secondaryContainer
+                    )
+                    .cornerRadius(6.dp)
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = data.badgeTag,
+                    style = TextStyle(
+                        color = if (data.isAttentionNeeded) colors.onPrimaryContainer
+                        else colors.onSecondaryContainer,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
+            }
+
+            Spacer(modifier = GlanceModifier.defaultWeight())
+
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically
+            ) {
+                Image(
+                    provider = ImageProvider(data.statusIconRes),
+                    contentDescription = null,
+                    modifier = GlanceModifier.size(25.dp),
+                    colorFilter = ColorFilter.tint(statusTextColor)
+                )
+                Spacer(modifier = GlanceModifier.width(6.dp))
+                Text(
+                    text = data.primaryStatusText,
+                    style = TextStyle(
+                        color = statusTextColor,
+                        fontSize = 19.sp,
+                        fontWeight = if (data.isAttentionNeeded) FontWeight.Bold else FontWeight.Medium
+                    )
+                )
+            }
+
+            Spacer(modifier = GlanceModifier.defaultWeight())
+
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(buttonBg)
+                    .cornerRadius(14.dp)
+                    .padding(horizontal = 7.dp, vertical = 5.dp)
+                    .clickable(actionRunCallback<ToggleTemporaryRestAction>()),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Vertical.CenterVertically,
+                    horizontalAlignment = Alignment.Horizontal.CenterHorizontally
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_temporary_rest),
+                        contentDescription = null,
+                        modifier = GlanceModifier.size(14.dp),
+                        colorFilter = ColorFilter.tint(buttonTextColor)
+                    )
+                    Spacer(modifier = GlanceModifier.width(4.dp))
+                    Text(
+                        text = if (data.isTemporaryRestActive) "临时休息 · 开" else "临时休息",
+                        style = TextStyle(
+                            color = buttonTextColor,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium
                         )
