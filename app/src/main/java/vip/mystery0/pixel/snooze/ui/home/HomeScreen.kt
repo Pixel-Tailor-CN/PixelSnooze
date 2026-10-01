@@ -16,7 +16,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,9 +56,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import vip.mystery0.pixel.snooze.R
 import vip.mystery0.pixel.snooze.history.AlarmHistoryRepository
-import vip.mystery0.pixel.snooze.history.AlarmHistorySnapshot
-import vip.mystery0.pixel.snooze.history.AlarmNotificationExecutionEvent
-import vip.mystery0.pixel.snooze.history.AlarmSkipEvent
 import vip.mystery0.pixel.snooze.holiday.HolidayCalendar
 import vip.mystery0.pixel.snooze.holiday.HolidayRepository
 import vip.mystery0.pixel.snooze.notification.PixelSnoozeNotificationListenerService
@@ -68,8 +64,6 @@ import vip.mystery0.pixel.snooze.schedule.RestDayRepository
 import vip.mystery0.pixel.snooze.schedule.summaryText
 import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestManager
 import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestState
-import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -259,7 +253,13 @@ fun HomeScreen(
                 Text(if (listenerEnabled) "通知监听已开启" else "打开通知监听设置")
             }
 
-            AlarmHistoryContent(historySnapshot)
+            AlarmHistoryContent(
+                snapshot = historySnapshot,
+                listenerEnabled = listenerEnabled,
+                onOpenListenerSettings = {
+                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+            )
         }
     }
 
@@ -355,76 +355,6 @@ fun HomeScreen(
                 }
             },
             onDismiss = { showCalendarDialog = false }
-        )
-    }
-}
-
-@Composable
-private fun AlarmHistoryContent(snapshot: AlarmHistorySnapshot) {
-    HistorySection(
-        title = "自动跳过闹钟记录",
-        emptyText = "暂无自动跳过记录",
-        isEmpty = snapshot.skipEvents.isEmpty()
-    ) {
-        snapshot.skipEvents.forEach { event ->
-            HistoryItem(
-                title = "${event.timestamp.formatHistoryTime()} 自动跳过",
-                summary = event.notificationSummary()
-            )
-        }
-    }
-
-    HistorySection(
-        title = "最近 ${AlarmHistoryRepository.MAX_NOTIFICATION_EVENT_COUNT} 次闹钟通知",
-        emptyText = "暂无闹钟通知记录",
-        isEmpty = snapshot.notificationExecutionEvents.isEmpty()
-    ) {
-        snapshot.notificationExecutionEvents.forEach { event ->
-            HistoryItem(
-                title = "${event.timestamp.formatHistoryTime()} ${event.action}",
-                summary = "${event.reason} · ${event.notificationSummary()}"
-            )
-        }
-    }
-}
-
-@Composable
-private fun HistorySection(
-    title: String,
-    emptyText: String,
-    isEmpty: Boolean,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        tonalElevation = 1.dp,
-        shape = MaterialTheme.shapes.medium
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
-            content()
-            if (isEmpty) {
-                Text(
-                    text = emptyText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HistoryItem(title: String, summary: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text = title, style = MaterialTheme.typography.bodyMedium)
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -618,22 +548,6 @@ private fun isNotificationListenerEnabled(context: Context): Boolean {
 
     return TextUtils.split(enabledListeners, ":").any { it.equals(expectedName, ignoreCase = true) }
 }
-
-private fun AlarmSkipEvent.notificationSummary(): String {
-    return listOfNotNull(title, text).firstOrNull { it.isNotBlank() } ?: packageName
-}
-
-private fun AlarmNotificationExecutionEvent.notificationSummary(): String {
-    return listOfNotNull(title, text).firstOrNull { it.isNotBlank() } ?: packageName
-}
-
-private fun Long.formatHistoryTime(): String {
-    return Instant.ofEpochMilli(this)
-        .atZone(ZoneId.systemDefault())
-        .format(historyTimeFormatter)
-}
-
-private val historyTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
 
 private val calendarDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
