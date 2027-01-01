@@ -1,9 +1,18 @@
 package vip.mystery0.pixel.snooze.ui.settings
 
+import android.Manifest
+import android.app.TimePickerDialog
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,15 +20,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -33,6 +48,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,33 +57,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
-import android.Manifest
-import android.app.TimePickerDialog
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Sync
-import kotlinx.coroutines.launch
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.core.content.ContextCompat
-import me.zhanghai.compose.preference.SwitchPreference
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
-import androidx.compose.material.icons.rounded.Widgets
-import vip.mystery0.pixel.snooze.widget.HolidaySnoozeWidgetReceiver
-import vip.mystery0.pixel.snooze.reminder.HolidayReminderScheduler
-import me.zhanghai.compose.preference.Preference
-import me.zhanghai.compose.preference.ProvidePreferenceTheme
-import me.zhanghai.compose.preference.preferenceCategory
+import androidx.core.net.toUri
+import kotlinx.coroutines.launch
 import vip.mystery0.pixel.snooze.BuildConfig
 import vip.mystery0.pixel.snooze.R
 import vip.mystery0.pixel.snooze.holiday.HolidayDataConfig
 import vip.mystery0.pixel.snooze.holiday.HolidayRepository
 import vip.mystery0.pixel.snooze.preferences.UserPreferencesRepository
+import vip.mystery0.pixel.snooze.reminder.HolidayReminderScheduler
+import vip.mystery0.pixel.snooze.ui.component.SettingsEntry
+import vip.mystery0.pixel.snooze.ui.component.SettingsIconBadge
+import vip.mystery0.pixel.snooze.ui.component.SettingsPreference
+import vip.mystery0.pixel.snooze.ui.component.SettingsRowContainer
+import vip.mystery0.pixel.snooze.ui.component.SettingsSection
+import vip.mystery0.pixel.snooze.ui.component.SettingsSwitchPreference
+import vip.mystery0.pixel.snooze.widget.HolidaySnoozeWidgetReceiver
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,10 +100,10 @@ fun SettingsScreen(
         mutableStateOf(preferencesRepository.isHolidayReminderEnabled())
     }
     var reminderHour by remember {
-        mutableStateOf(preferencesRepository.holidayReminderHour())
+        mutableIntStateOf(preferencesRepository.holidayReminderHour())
     }
     var reminderMinute by remember {
-        mutableStateOf(preferencesRepository.holidayReminderMinute())
+        mutableIntStateOf(preferencesRepository.holidayReminderMinute())
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -152,14 +160,209 @@ fun SettingsScreen(
         ).show()
     }
 
+    val colors = MaterialTheme.colorScheme
+    val sections = listOf(
+        SettingsSection(
+            key = "category_holiday_reminder",
+            title = "提醒通知",
+            rows = listOf(
+                SettingsEntry("holiday_reminder_enabled") {
+                    SettingsSwitchPreference(
+                        value = isReminderEnabled,
+                        onValueChange = ::onToggleReminder,
+                        title = { Text("调休与节假日提醒") },
+                        summary = { Text("在调休上班或节假日休息的前一天发出通知提醒") },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.Notifications,
+                                containerColor = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer
+                            )
+                        }
+                    )
+                },
+                SettingsEntry("holiday_reminder_time") {
+                    SettingsPreference(
+                        title = { Text("提醒时间") },
+                        summary = {
+                            Text("前一天 %02d:%02d".format(reminderHour, reminderMinute))
+                        },
+                        enabled = isReminderEnabled,
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.Schedule,
+                                containerColor = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer
+                            )
+                        },
+                        showChevron = true,
+                        onClick = ::showTimePickerDialog
+                    )
+                },
+                SettingsEntry("add_desktop_widget") {
+                    SettingsPreference(
+                        title = { Text("添加桌面小部件") },
+                        summary = { Text("将作息与闹钟预告小部件添加到主屏幕") },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.Widgets,
+                                containerColor = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer
+                            )
+                        },
+                        showChevron = true,
+                        onClick = {
+                            val appWidgetManager = context.getSystemService(AppWidgetManager::class.java)
+                            if (appWidgetManager.isRequestPinAppWidgetSupported) {
+                                val provider = ComponentName(context, HolidaySnoozeWidgetReceiver::class.java)
+                                appWidgetManager.requestPinAppWidget(provider, null, null)
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "当前桌面不支持自动添加小部件，请长按桌面手动添加",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    )
+                }
+            )
+        ),
+        SettingsSection(
+            key = "category_holiday_data",
+            title = "节假日数据",
+            rows = listOf(
+                SettingsEntry("auto_update_holiday") {
+                    SettingsSwitchPreference(
+                        value = autoUpdateHoliday,
+                        onValueChange = { enabled ->
+                            autoUpdateHoliday = enabled
+                            holidayRepository.setAutoUpdateEnabled(enabled)
+                        },
+                        title = { Text("自动更新调休日历") },
+                        summary = { Text("有网络时定期在后台更新调休日历，跨年或当年数据缺失时自动加快重试") },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.Sync,
+                                containerColor = colors.secondaryContainer,
+                                contentColor = colors.onSecondaryContainer
+                            )
+                        }
+                    )
+                },
+                SettingsEntry("holiday_data_url") {
+                    SettingsPreference(
+                        title = { Text("云端数据地址") },
+                        summary = {
+                            Text(holidayDataUrl.summaryText(isUsingDefaultHolidayDataUrl))
+                        },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.CloudSync,
+                                containerColor = colors.secondaryContainer,
+                                contentColor = colors.onSecondaryContainer
+                            )
+                        },
+                        showChevron = true,
+                        onClick = { showHolidayDataUrlDialog = true }
+                    )
+                },
+                SettingsEntry("custom_holiday_data_guide") {
+                    SettingsPreference(
+                        title = { Text("自建节假日数据指南") },
+                        summary = { Text("查看 JSON 格式、字段含义和推荐生成方案") },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.AutoMirrored.Rounded.Article,
+                                containerColor = colors.secondaryContainer,
+                                contentColor = colors.onSecondaryContainer
+                            )
+                        },
+                        external = true,
+                        onClick = { context.openUrl(HolidayDataConfig.CUSTOM_DATA_GUIDE_URL) }
+                    )
+                }
+            )
+        ),
+        SettingsSection(
+            key = "category_about",
+            title = "关于",
+            rows = listOf(
+                SettingsEntry("version_name") {
+                    SettingsPreference(
+                        title = { Text("版本名称") },
+                        summary = { Text(BuildConfig.VERSION_NAME) },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.Info,
+                                containerColor = colors.tertiaryContainer,
+                                contentColor = colors.onTertiaryContainer
+                            )
+                        }
+                    )
+                },
+                SettingsEntry("version_code") {
+                    SettingsPreference(
+                        title = { Text("版本号") },
+                        summary = { Text(BuildConfig.VERSION_CODE.toString()) },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Filled.PrivacyTip,
+                                containerColor = colors.tertiaryContainer,
+                                contentColor = colors.onTertiaryContainer
+                            )
+                        }
+                    )
+                },
+                SettingsEntry("pixel_tailor") {
+                    SettingsPreference(
+                        title = { Text("Pixel Tailor") },
+                        summary = { Text("为中国 Pixel 用户精心缝补纯净 Android 体验") },
+                        icon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(colors.surfaceContainerHighest, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_pixel_tailor),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        },
+                        external = true,
+                        onClick = { context.openUrl("https://pixel.mystery0.app") }
+                    )
+                },
+                SettingsEntry("telegram_channel") {
+                    SettingsPreference(
+                        title = { Text("Telegram 频道") },
+                        summary = { Text("关注 Telegram 频道获取最新动态") },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.Forum,
+                                containerColor = colors.tertiaryContainer,
+                                contentColor = colors.onTertiaryContainer
+                            )
+                        },
+                        external = true,
+                        onClick = { context.openUrl("https://t.me/pixel_tailor_cn") }
+                    )
+                }
+            )
+        )
+    )
+
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back"
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回"
                         )
                     }
                 },
@@ -176,158 +379,43 @@ fun SettingsScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
-        ProvidePreferenceTheme {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = paddingValues.calculateTopPadding(),
-                    bottom = 24.dp
-                )
-            ) {
-                preferenceCategory(
-                    key = "category_holiday_reminder",
-                    title = { Text("提醒通知") }
-                )
-                item(key = "holiday_reminder_enabled", contentType = "SwitchPreference") {
-                    SwitchPreference(
-                        value = isReminderEnabled,
-                        onValueChange = { onToggleReminder(it) },
-                        title = { Text("调休与节假日提醒") },
-                        summary = { Text("在调休上班或节假日休息的前一天发出通知提醒") },
-                        icon = {
-                            Icon(Icons.Rounded.Notifications, contentDescription = null)
-                        }
-                    )
-                }
-                item(key = "holiday_reminder_time", contentType = "Preference") {
-                    Preference(
-                        title = { Text("提醒时间") },
-                        summary = {
-                            Text("前一天 %02d:%02d".format(reminderHour, reminderMinute))
-                        },
-                        enabled = isReminderEnabled,
-                        icon = {
-                            Icon(Icons.Rounded.Schedule, contentDescription = null)
-                        },
-                        onClick = {
-                            showTimePickerDialog()
-                        }
-                    )
-                }
-                item(key = "add_desktop_widget", contentType = "Preference") {
-                    Preference(
-                        title = { Text("添加桌面小部件") },
-                        summary = { Text("将作息与闹钟预告小部件添加到主屏幕") },
-                        icon = {
-                            Icon(Icons.Rounded.Widgets, contentDescription = null)
-                        },
-                        onClick = {
-                            val appWidgetManager = context.getSystemService(AppWidgetManager::class.java)
-                            if (appWidgetManager.isRequestPinAppWidgetSupported) {
-                                val provider = ComponentName(context, HolidaySnoozeWidgetReceiver::class.java)
-                                appWidgetManager.requestPinAppWidget(provider, null, null)
-                            } else {
-                                Toast.makeText(context, "当前桌面不支持自动添加小部件，请长按桌面手动添加", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    )
-                }
-
-                preferenceCategory(
-                    key = "category_holiday_data",
-                    title = { Text("节假日数据") }
-                )
-                item(key = "auto_update_holiday", contentType = "SwitchPreference") {
-                    SwitchPreference(
-                        value = autoUpdateHoliday,
-                        onValueChange = { enabled ->
-                            autoUpdateHoliday = enabled
-                            holidayRepository.setAutoUpdateEnabled(enabled)
-                        },
-                        title = { Text("自动更新调休日历") },
-                        summary = { Text("有网络时定期在后台更新调休日历，跨年或当年数据缺失时自动加快重试") },
-                        icon = { Icon(Icons.Rounded.Sync, contentDescription = null) }
-                    )
-                }
-                item(key = "holiday_data_url", contentType = "Preference") {
-                    Preference(
-                        title = { Text("云端数据地址") },
-                        summary = {
-                            Text(holidayDataUrl.summaryText(isUsingDefaultHolidayDataUrl))
-                        },
-                        icon = {
-                            Icon(Icons.Rounded.CloudSync, contentDescription = null)
-                        },
-                        onClick = {
-                            showHolidayDataUrlDialog = true
-                        }
-                    )
-                }
-                item(key = "custom_holiday_data_guide", contentType = "Preference") {
-                    Preference(
-                        title = { Text("自建节假日数据指南") },
-                        summary = { Text("查看 JSON 格式、字段含义和推荐生成方案") },
-                        icon = {
-                            Icon(Icons.Rounded.Article, contentDescription = null)
-                        },
-                        onClick = {
-                            context.openUrl(HolidayDataConfig.CUSTOM_DATA_GUIDE_URL)
-                        }
-                    )
-                }
-                preferenceCategory(
-                    key = "category_about",
-                    title = { Text("关于") }
-                )
-                item(key = "version_name", contentType = "Preference") {
-                    Preference(
-                        title = { Text("版本名称") },
-                        summary = { Text(BuildConfig.VERSION_NAME) },
-                        icon = {
-                            Icon(Icons.Rounded.Info, contentDescription = null)
-                        }
-                    )
-                }
-                item(key = "version_code", contentType = "Preference") {
-                    Preference(
-                        title = { Text("版本号") },
-                        summary = { Text(BuildConfig.VERSION_CODE.toString()) },
-                        icon = {
-                            Icon(Icons.Filled.PrivacyTip, contentDescription = null)
-                        }
-                    )
-                }
-                item(key = "pixel_tailor", contentType = "Preference") {
-                    Preference(
-                        title = { Text("Pixel Tailor") },
-                        summary = { Text("为中国 Pixel 用户精心缝补纯净 Android 体验") },
-                        icon = {
-                            Box(
-                                modifier = Modifier.size(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painterResource(R.drawable.ic_pixel_tailor),
-                                    contentDescription = null
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = paddingValues.calculateTopPadding(),
+                bottom = 24.dp
+            )
+        ) {
+            sections.forEachIndexed { sectionIndex, section ->
+                if (section.title != null) {
+                    item(key = section.key, contentType = "heading") {
+                        Text(
+                            text = section.title,
+                            modifier = Modifier
+                                .padding(
+                                    start = 4.dp,
+                                    top = if (sectionIndex == 0) 12.dp else 24.dp,
+                                    bottom = 8.dp
                                 )
-                            }
-                        },
-                        onClick = {
-                            context.openUrl("https://pixel.mystery0.app")
-                        }
-                    )
+                                .semantics { heading() },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
-                item(key = "telegram_channel", contentType = "Preference") {
-                    Preference(
-                        title = { Text("Telegram 频道") },
-                        summary = { Text("关注 Telegram 频道获取最新动态") },
-                        icon = {
-                            Icon(Icons.Rounded.Forum, contentDescription = null)
-                        },
-                        onClick = {
-                            context.openUrl("https://t.me/pixel_tailor_cn")
+                section.rows.forEachIndexed { index, row ->
+                    item(key = row.key, contentType = "setting") {
+                        val bottom = if (index == section.rows.lastIndex) 0.dp else 2.dp
+                        Box(modifier = Modifier.padding(bottom = bottom)) {
+                            SettingsRowContainer(
+                                first = index == 0,
+                                last = index == section.rows.lastIndex,
+                                content = row.content
+                            )
                         }
-                    )
+                    }
                 }
             }
         }

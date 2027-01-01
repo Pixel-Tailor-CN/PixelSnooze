@@ -13,10 +13,8 @@ import android.text.TextUtils
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -25,6 +23,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.AlarmOff
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.EventRepeat
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,7 +38,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -50,7 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.content.ContextCompat
@@ -69,6 +72,9 @@ import vip.mystery0.pixel.snooze.schedule.RestDayRepository
 import vip.mystery0.pixel.snooze.schedule.summaryText
 import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestManager
 import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestState
+import vip.mystery0.pixel.snooze.ui.component.SettingsIconBadge
+import vip.mystery0.pixel.snooze.ui.component.SettingsPreference
+import vip.mystery0.pixel.snooze.ui.component.SettingsRowContainer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -205,12 +211,13 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
                 text = "本地优先的节假日闹钟跳过工具",
-                style = MaterialTheme.typography.bodyLarge
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
 
             TemporaryRestCard(
@@ -228,32 +235,131 @@ fun HomeScreen(
                 onAddTile = { requestTemporaryRestTile(context) }
             )
 
-            StatusRow(
-                label = "通知监听",
-                value = if (listenerEnabled) "已启用" else "未启用",
-                onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-            )
-            StatusRow(
-                label = "关键词",
-                value = keyword,
-                onClick = { showKeywordDialog = true }
-            )
-            StatusRow(
-                label = "跳过按钮文本",
-                value = dismissWordsText.toSingleLineSummary(),
-                onClick = { showDismissWordsDialog = true }
-            )
-            StatusRow(
-                label = "休息日规则",
-                value = restRule.summaryText(),
-                onClick = onOpenRestSchedule
-            )
-            StatusRow(
-                label = "调休日历",
-                value = calendarState?.calendar?.summaryText() ?: "正在加载",
-                details = { if (calendarState != null) HolidaySyncStatus(calendarState, today) },
-                onClick = if (calendarState == null) null else ({ showCalendarDialog = true })
-            )
+            // 核心配置收拢为一体式分组大卡片，项间仅保留 2dp 间距并按首尾调整圆角。
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val colors = MaterialTheme.colorScheme
+                val calendarMissing = calendarState?.calendar?.missingYears(today)?.isNotEmpty() == true
+
+                SettingsRowContainer(first = true, last = false) {
+                    SettingsPreference(
+                        title = { Text("通知监听") },
+                        summary = {
+                            Text(
+                                text = if (listenerEnabled) "已启用" else "未启用 · 点击前往系统设置开启",
+                                color = if (listenerEnabled) colors.onSurfaceVariant else colors.error
+                            )
+                        },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = if (listenerEnabled) {
+                                    Icons.Rounded.NotificationsActive
+                                } else {
+                                    Icons.Rounded.NotificationsOff
+                                },
+                                containerColor = if (listenerEnabled) {
+                                    colors.primaryContainer
+                                } else {
+                                    colors.errorContainer
+                                },
+                                contentColor = if (listenerEnabled) {
+                                    colors.onPrimaryContainer
+                                } else {
+                                    colors.onErrorContainer
+                                }
+                            )
+                        },
+                        showChevron = true,
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
+                    )
+                }
+
+                SettingsRowContainer(first = false, last = false) {
+                    SettingsPreference(
+                        title = { Text("关键词") },
+                        summary = {
+                            Text(
+                                text = keyword,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        icon = {
+                            SettingsIconBadge(icon = Icons.AutoMirrored.Rounded.Label)
+                        },
+                        showChevron = true,
+                        onClick = { showKeywordDialog = true }
+                    )
+                }
+
+                SettingsRowContainer(first = false, last = false) {
+                    SettingsPreference(
+                        title = { Text("跳过按钮文本") },
+                        summary = {
+                            Text(
+                                text = dismissWordsText.toSingleLineSummary(),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        icon = {
+                            SettingsIconBadge(icon = Icons.Rounded.AlarmOff)
+                        },
+                        showChevron = true,
+                        onClick = { showDismissWordsDialog = true }
+                    )
+                }
+
+                SettingsRowContainer(first = false, last = false) {
+                    SettingsPreference(
+                        title = { Text("休息日规则") },
+                        summary = {
+                            Text(
+                                text = restRule.summaryText(),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        icon = {
+                            SettingsIconBadge(icon = Icons.Rounded.EventRepeat)
+                        },
+                        showChevron = true,
+                        onClick = onOpenRestSchedule
+                    )
+                }
+
+                SettingsRowContainer(first = false, last = true) {
+                    SettingsPreference(
+                        title = { Text("调休日历") },
+                        summary = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(text = calendarState?.calendar?.summaryText() ?: "正在加载")
+                                if (calendarState != null) {
+                                    HolidaySyncStatus(calendarState, today)
+                                }
+                            }
+                        },
+                        icon = {
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.CalendarMonth,
+                                containerColor = if (calendarMissing) {
+                                    colors.errorContainer
+                                } else {
+                                    colors.primaryContainer
+                                },
+                                contentColor = if (calendarMissing) {
+                                    colors.onErrorContainer
+                                } else {
+                                    colors.onPrimaryContainer
+                                }
+                            )
+                        },
+                        showChevron = calendarState != null,
+                        onClick = if (calendarState == null) null else ({ showCalendarDialog = true })
+                    )
+                }
+            }
 
             OutlinedButton(
                 onClick = {
@@ -370,47 +476,6 @@ fun HomeScreen(
             },
             onDismiss = { showCalendarDialog = false }
         )
-    }
-}
-
-@Composable
-private fun StatusRow(
-    label: String,
-    value: String,
-    details: (@Composable () -> Unit)? = null,
-    onClick: (() -> Unit)? = null
-) {
-    val modifier = if (onClick == null) {
-        Modifier.fillMaxWidth()
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    }
-
-    Surface(
-        modifier = modifier,
-        tonalElevation = 1.dp,
-        shape = MaterialTheme.shapes.medium
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(text = label, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    text = value,
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.End,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            details?.invoke()
-        }
     }
 }
 

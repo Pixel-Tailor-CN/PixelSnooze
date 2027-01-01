@@ -25,7 +25,7 @@ Pixel Snooze 是一款本地优先、低侵入的 Android 辅助工具，用于�
 - 自动更新默认开启，可在“设置 → 节假日数据 → 自动更新调休日历”中关闭。
 - 主页面展示自动跳过闹钟记录和最近的闹钟通知处理记录。
 - 主页面右上角提供 GitHub 仓库入口和设置入口。
-- 设置页面使用 `zhanghai/ComposePreference` 实现，包含“提醒通知”“节假日数据”和“关于”三个分类。
+- 设置页面采用分组卡片样式实现，包含“提醒通知”“节假日数据”和“关于”三个分类。
 
 ## 使用方式
 
@@ -120,7 +120,7 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 
 ## 设置页面
 
-设置页面由 `SettingsActivity` 承载，使用 `zhanghai/ComposePreference` 构建。
+设置页面由 `SettingsActivity` 承载，采用 Material 3 分组卡片布局构建。
 
 当前“提醒通知”部分包含：
 
@@ -159,7 +159,6 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 - Jetpack Compose
 - Material 3
 - Compose Material Icons Extended
-- ComposePreference
 - Koin
 - AndroidX WorkManager
 - Android `NotificationListenerService`
@@ -215,6 +214,8 @@ app/src/main/java/vip/mystery0/pixel/snooze
 │   ├── TemporaryRestStatusNotification.kt
 │   └── TemporaryRestTileService.kt
 ├── ui
+│   ├── component
+│   │   └── SettingsComponents.kt
 │   ├── home
 │   │   ├── AlarmHistoryContent.kt
 │   │   ├── HomeScreen.kt
