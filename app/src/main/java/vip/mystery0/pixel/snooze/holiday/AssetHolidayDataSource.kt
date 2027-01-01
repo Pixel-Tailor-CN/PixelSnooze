@@ -2,6 +2,7 @@ package vip.mystery0.pixel.snooze.holiday
 
 import android.content.Context
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.InputStream
 import java.time.LocalDate
 
@@ -31,8 +32,8 @@ class AssetHolidayDataSource(
                         add(
                             HolidayYear(
                                 year = yearJson.getInt("year"),
-                                holidays = yearJson.optJSONArray("holidays").toDateSet(),
-                                workdays = yearJson.optJSONArray("workdays").toDateSet(),
+                                holidays = yearJson.dateSet("holidays"),
+                                workdays = yearJson.dateSet("workdays"),
                             )
                         )
                     }
@@ -42,11 +43,12 @@ class AssetHolidayDataSource(
     }
 }
 
-private fun JSONArray?.toDateSet(): Set<LocalDate> {
-    if (this == null) return emptySet()
+private fun JSONObject.dateSet(key: String): Set<LocalDate> {
+    if (!has(key) || isNull(key)) return emptySet()
+    val dates = getJSONArray(key)
     return buildSet {
-        for (index in 0 until length()) {
-            add(LocalDate.parse(getString(index)))
+        for (index in 0 until dates.length()) {
+            add(LocalDate.parse(dates.getString(index)))
         }
     }
 }

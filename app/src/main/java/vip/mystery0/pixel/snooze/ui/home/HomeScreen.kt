@@ -41,22 +41,27 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.launch
 import vip.mystery0.pixel.snooze.R
 import vip.mystery0.pixel.snooze.history.AlarmHistoryRepository
 import vip.mystery0.pixel.snooze.holiday.HolidayCalendar
+import vip.mystery0.pixel.snooze.holiday.HolidayCalendarState
 import vip.mystery0.pixel.snooze.holiday.HolidayRepository
 import vip.mystery0.pixel.snooze.notification.PixelSnoozeNotificationListenerService
 import vip.mystery0.pixel.snooze.preferences.UserPreferencesRepository
@@ -64,6 +69,9 @@ import vip.mystery0.pixel.snooze.schedule.RestDayRepository
 import vip.mystery0.pixel.snooze.schedule.summaryText
 import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestManager
 import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestState
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,7 +105,9 @@ fun HomeScreen(
         mutableStateOf(!preferencesRepository.hasSeenOnboardingGuide())
     }
     var isRefreshingCalendar by remember { mutableStateOf(false) }
-    var calendar by remember { mutableStateOf(holidayRepository.currentCalendar()) }
+    val calendarState = holidayRepository.calendarState.collectAsState().value
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -140,7 +150,8 @@ fun HomeScreen(
                 historySnapshot = historyRepository.snapshot()
                 restRule = restDayRepository.currentRule()
                 temporaryRestState = temporaryRestManager.currentState()
-                calendar = holidayRepository.currentCalendar()
+                today = LocalDate.now()
+                holidayRepository.refreshIfNeeded()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -239,8 +250,9 @@ fun HomeScreen(
             )
             StatusRow(
                 label = "调休日历",
-                value = calendar.summaryText(),
-                onClick = { showCalendarDialog = true }
+                value = calendarState?.calendar?.summaryText() ?: "正在加载",
+                details = { if (calendarState != null) HolidaySyncStatus(calendarState, today) },
+                onClick = if (calendarState == null) null else ({ showCalendarDialog = true })
             )
 
             OutlinedButton(
@@ -335,22 +347,24 @@ fun HomeScreen(
         )
     }
 
-    if (showCalendarDialog) {
+    if (showCalendarDialog && calendarState != null) {
         HolidayCalendarDialog(
-            calendar = calendar,
+            state = calendarState,
+            today = today,
             isRefreshing = isRefreshingCalendar,
             onRefresh = {
                 if (isRefreshingCalendar) return@HolidayCalendarDialog
-                isRefreshingCalendar = true
-                holidayRepository.refreshFromRemote { success ->
-                    mainHandler.post {
-                        isRefreshingCalendar = false
-                        calendar = holidayRepository.currentCalendar()
+                scope.launch {
+                    isRefreshingCalendar = true
+                    try {
+                        val result = holidayRepository.refreshFromRemote().await()
                         Toast.makeText(
                             context,
-                            if (success) "调休日历已更新" else "调休日历更新失败",
+                            if (result.success) "调休日历已更新" else result.errorMessage ?: "调休日历更新失败",
                             Toast.LENGTH_SHORT
                         ).show()
+                    } finally {
+                        isRefreshingCalendar = false
                     }
                 }
             },
@@ -360,7 +374,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun StatusRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+private fun StatusRow(
+    label: String,
+    value: String,
+    details: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null
+) {
     val modifier = if (onClick == null) {
         Modifier.fillMaxWidth()
     } else {
@@ -374,12 +393,23 @@ private fun StatusRow(label: String, value: String, onClick: (() -> Unit)? = nul
         tonalElevation = 1.dp,
         shape = MaterialTheme.shapes.medium
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(text = label, style = MaterialTheme.typography.bodyMedium)
-            Text(text = value, style = MaterialTheme.typography.bodyMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(text = label, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = value,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.End,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            details?.invoke()
         }
     }
 }
@@ -463,8 +493,30 @@ private fun DismissWordsEditDialog(
 }
 
 @Composable
+private fun HolidaySyncStatus(state: HolidayCalendarState, today: LocalDate) {
+    val lastSync = state.lastSyncTimeMillis
+    val missing = state.calendar.missingYears(today)
+    Text(
+        text = if (lastSync == 0L) "尚未云端更新" else {
+            val time = Instant.ofEpochMilli(lastSync).atZone(ZoneId.systemDefault())
+            "上次云端更新 ${time.format(syncTimeFormatter)}"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    if (missing.isNotEmpty()) {
+        Text(
+            text = "缺少 ${missing.joinToString("、")} 年节假日数据，请检查网络或手动更新",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+}
+
+@Composable
 private fun HolidayCalendarDialog(
-    calendar: HolidayCalendar,
+    state: HolidayCalendarState,
+    today: LocalDate,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
@@ -481,10 +533,11 @@ private fun HolidayCalendarDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = calendar.summaryText(),
+                    text = state.calendar.summaryText(),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                calendar.years.forEach { yearData ->
+                HolidaySyncStatus(state, today)
+                state.calendar.years.forEach { yearData ->
                     Text(
                         text = "${yearData.year} 年（休息 ${yearData.holidayCount()}，调休上班 ${yearData.workdayCount()}）",
                         style = MaterialTheme.typography.titleSmall
@@ -550,12 +603,12 @@ private fun isNotificationListenerEnabled(context: Context): Boolean {
 }
 
 private val calendarDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+private val syncTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 private fun HolidayCalendar.yearRangeText(): String {
-    val yearValues = years.map { it.year }
-    if (yearValues.isEmpty()) return "暂无年份"
-    val firstYear = yearValues.first()
-    val lastYear = yearValues.last()
+    if (populatedYears.isEmpty()) return "暂无有效年份"
+    val firstYear = populatedYears.min()
+    val lastYear = populatedYears.max()
     return if (firstYear == lastYear) {
         "$firstYear 年"
     } else {
@@ -564,7 +617,7 @@ private fun HolidayCalendar.yearRangeText(): String {
 }
 
 private fun HolidayCalendar.summaryText(): String {
-    return "${yearRangeText()}，${holidayCount()} 个休息日，${workdayCount()} 个调休上班"
+    return "${yearRangeText()} · 休息 ${holidayCount()} 天 · 补班 ${workdayCount()} 天"
 }
 
 private fun String.toSingleLineSummary(): String {

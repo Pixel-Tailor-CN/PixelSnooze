@@ -55,7 +55,38 @@ class UserPreferencesRepository(context: Context) {
     }
 
     fun resetHolidayDataUrl() {
-        preferences.edit { remove(KEY_HOLIDAY_DATA_URL) }
+        preferences.edit {
+            remove(KEY_HOLIDAY_DATA_URL)
+            remove(KEY_LAST_HOLIDAY_SYNC_TIME)
+            remove(KEY_REJECTED_HOLIDAY_DATA_TIME)
+        }
+    }
+
+    fun isAutoUpdateHolidayEnabled(): Boolean {
+        return preferences.getBoolean(KEY_AUTO_UPDATE_HOLIDAY, true)
+    }
+
+    fun updateAutoUpdateHolidayEnabled(enabled: Boolean) {
+        preferences.edit { putBoolean(KEY_AUTO_UPDATE_HOLIDAY, enabled) }
+    }
+
+    fun lastHolidaySyncTimeMillis(): Long {
+        return preferences.getLong(KEY_LAST_HOLIDAY_SYNC_TIME, 0L)
+    }
+
+    fun updateLastHolidaySyncTimeMillis(timestamp: Long) {
+        preferences.edit {
+            putLong(KEY_LAST_HOLIDAY_SYNC_TIME, timestamp)
+            remove(KEY_REJECTED_HOLIDAY_DATA_TIME)
+        }
+    }
+
+    fun rejectedHolidayDataTimeMillis(): Long {
+        return preferences.getLong(KEY_REJECTED_HOLIDAY_DATA_TIME, 0L)
+    }
+
+    fun markHolidayDataRejected(timestamp: Long) {
+        preferences.edit { putLong(KEY_REJECTED_HOLIDAY_DATA_TIME, timestamp) }
     }
 
     fun hasSeenOnboardingGuide(): Boolean {
@@ -96,6 +127,9 @@ class UserPreferencesRepository(context: Context) {
         private const val KEY_ALARM_KEYWORD = "alarm_keyword"
         private const val KEY_DISMISS_WORDS = "dismiss_words"
         private const val KEY_HOLIDAY_DATA_URL = "holiday_data_url"
+        private const val KEY_AUTO_UPDATE_HOLIDAY = "auto_update_holiday"
+        private const val KEY_LAST_HOLIDAY_SYNC_TIME = "last_holiday_sync_time"
+        private const val KEY_REJECTED_HOLIDAY_DATA_TIME = "rejected_holiday_data_time"
         private const val KEY_ONBOARDING_GUIDE_SEEN = "onboarding_guide_seen"
         private const val KEY_HOLIDAY_REMINDER_ENABLED = "holiday_reminder_enabled"
         private const val KEY_HOLIDAY_REMINDER_HOUR = "holiday_reminder_hour"

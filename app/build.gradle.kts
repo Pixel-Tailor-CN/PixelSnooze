@@ -93,6 +93,7 @@ dependencies {
     implementation(libs.material.icons.extended)
     implementation(libs.zhanghai.preference)
     implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.koin.android)
 
     debugImplementation(libs.androidx.compose.ui.tooling)

@@ -2,67 +2,61 @@ package vip.mystery0.pixel.snooze.holiday
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import vip.mystery0.pixel.snooze.preferences.UserPreferencesRepository
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.net.URL
+import java.time.LocalDate
 import java.time.format.DateTimeParseException
-import java.util.concurrent.Executors
 import org.json.JSONException
 
 class LocalFirstHolidayDataSource(
     private val context: Context,
     private val assetName: String = "holiday.json",
     private val cacheFileName: String = "holiday.json",
-    private val remoteUrlProvider: () -> String = { HolidayDataConfig.DEFAULT_REMOTE_URL }
+    private val preferences: UserPreferencesRepository
 ) : RefreshableHolidayDataSource {
     private val assetDataSource = AssetHolidayDataSource(context, assetName)
-    private val executor = Executors.newSingleThreadExecutor()
 
     override fun loadCalendar(): HolidayCalendar {
         val cacheFile = cacheFile()
         if (cacheFile.isFile) {
-            val cachedCalendar = runCatching {
+            val cachedCalendar = try {
                 AssetHolidayDataSource.parse(cacheFile.readText(Charsets.UTF_8))
-            }.getOrElse { error ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
                 Log.w(TAG, "Cached holiday data is invalid", error)
+                clearCache()
                 null
             }
-            if (cachedCalendar != null) return cachedCalendar
+            if (cachedCalendar != null) {
+                if (!preferences.isUsingDefaultHolidayDataUrl()) return cachedCalendar
+                val bundled = assetDataSource.loadCalendar()
+                if (!shouldPreferBundled(bundled, cachedCalendar, LocalDate.now().year)) {
+                    return cachedCalendar
+                }
+                clearCache()
+                return bundled
+            }
+        } else if (preferences.lastHolidaySyncTimeMillis() != 0L) {
+            preferences.updateLastHolidaySyncTimeMillis(0L)
         }
         return assetDataSource.loadCalendar()
     }
 
-    override fun refreshFromRemote(onComplete: (Boolean) -> Unit) {
-        refreshFromRemoteUrl(remoteUrlProvider()) { result ->
-            onComplete(result.success)
-        }
-    }
-
-    override fun refreshFromRemoteUrl(
-        remoteUrl: String,
-        onComplete: (HolidayRefreshResult) -> Unit
-    ) {
-        executor.execute {
-            val result = runCatching {
-                val content = downloadRemoteHolidayJson(remoteUrl)
-                AssetHolidayDataSource.parse(content)
-                writeCache(content)
-            }.onFailure { error ->
-                Log.w(TAG, "Remote holiday update failed", error)
-            }.fold(
-                onSuccess = { HolidayRefreshResult(success = true) },
-                onFailure = { error ->
-                    HolidayRefreshResult(
-                        success = false,
-                        errorMessage = error.toHolidayRefreshErrorMessage()
-                    )
-                }
-            )
-            onComplete(result)
-        }
+    override fun downloadValidatedJson(remoteUrl: String): HolidayDownload? {
+        val content = downloadRemoteHolidayJson(remoteUrl)
+        val calendar = AssetHolidayDataSource.parse(content)
+        // 先比较再落盘，避免用过期响应替换仍然可用的缓存。
+        if (remoteUrl == HolidayDataConfig.DEFAULT_REMOTE_URL &&
+            shouldPreferBundled(assetDataSource.loadCalendar(), calendar, LocalDate.now().year)
+        ) return null
+        return HolidayDownload(content, calendar)
     }
 
     override fun clearCache() {
@@ -70,6 +64,7 @@ class LocalFirstHolidayDataSource(
         if (target.isFile && !target.delete()) {
             Log.w(TAG, "Failed to delete cached holiday data")
         }
+        preferences.updateLastHolidaySyncTimeMillis(0L)
     }
 
     private fun downloadRemoteHolidayJson(remoteUrl: String): String {
@@ -85,7 +80,7 @@ class LocalFirstHolidayDataSource(
         }
     }
 
-    private fun writeCache(content: String) {
+    override fun writeCache(content: String) {
         val target = cacheFile()
         val temp = File(target.parentFile, "$cacheFileName.tmp")
         temp.writeText(content, Charsets.UTF_8)
@@ -105,11 +100,29 @@ class LocalFirstHolidayDataSource(
     }
 }
 
+internal fun shouldPreferBundled(
+    bundled: HolidayCalendar,
+    cached: HolidayCalendar,
+    currentYear: Int
+): Boolean {
+    val available = bundled.populatedYears
+    val existing = cached.populatedYears
+    // 滚动更新会移除旧年份，不能仅因缓存缺少历史年份就丢弃新数据。
+    for (year in currentYear..currentYear + 1) {
+        if (year in available && year !in existing) return true
+        if (year in existing && year !in available) return false
+    }
+    val newestBundled = available.maxOrNull() ?: return false
+    val newestCached = existing.maxOrNull() ?: return true
+    if (newestBundled != newestCached) return newestBundled > newestCached
+    return cached.years.any { it.year in available && it.year !in existing }
+}
+
 private class UnexpectedHolidayResponseException(
     val responseCode: Int
 ) : IllegalStateException("Unexpected holiday response code: $responseCode")
 
-private fun Throwable.toHolidayRefreshErrorMessage(): String {
+internal fun Throwable.toHolidayRefreshErrorMessage(): String {
     return when (this) {
         is UnknownHostException -> "无法连接到数据源，请检查 URL 或网络连接"
         is SocketTimeoutException -> "连接数据源超时，请稍后重试"

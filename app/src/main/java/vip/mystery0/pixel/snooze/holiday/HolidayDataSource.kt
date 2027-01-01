@@ -5,15 +5,15 @@ interface HolidayDataSource {
 }
 
 interface RefreshableHolidayDataSource : HolidayDataSource {
-    fun refreshFromRemote(onComplete: (Boolean) -> Unit = {})
-    fun refreshFromRemoteUrl(
-        remoteUrl: String,
-        onComplete: (HolidayRefreshResult) -> Unit = {}
-    )
+    fun downloadValidatedJson(remoteUrl: String): HolidayDownload?
+    fun writeCache(content: String)
     fun clearCache()
 }
+
+data class HolidayDownload(val content: String, val calendar: HolidayCalendar)
 
 data class HolidayRefreshResult(
     val success: Boolean,
     val errorMessage: String? = null,
+    val retryable: Boolean = false,
 )

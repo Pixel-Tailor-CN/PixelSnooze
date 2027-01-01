@@ -17,16 +17,15 @@ Pixel Snooze 是一款本地优先、低侵入的 Android 辅助工具，用于�
     - `com.android.deskclock`
 - 支持自定义闹钟通知关键词。
 - 支持自定义跳过按钮文本匹配规则。
-- 支持休息日规则配置、调休日历查看和手动更新。
+- 支持休息日规则配置、调休日历查看、后台自动更新和手动更新。
 - 支持临时休息模式；开启期间只把今天按休息日处理，关闭或到期后继续使用原有休息日规则。
 - 支持通过首页状态卡、快捷设置磁贴和应用图标长按快捷方式开关临时休息模式。
 - 临时休息模式开启时可显示静默状态通知，并提供关闭和修改时长入口。
 - 应用内置一份 `assets/holiday.json`，首次运行或本地无缓存时使用内置数据。
-- 用户保存自定义数据地址或手动更新调休日历后，应用会优先读取本地缓存数据。
-- 启动时不会在后台自动拉取云端调休日历。
+- 自动更新默认开启，可在“设置 → 节假日数据 → 自动更新调休日历”中关闭。
 - 主页面展示自动跳过闹钟记录和最近的闹钟通知处理记录。
 - 主页面右上角提供 GitHub 仓库入口和设置入口。
-- 设置页面使用 `zhanghai/ComposePreference` 实现，目前包含“关于”信息。
+- 设置页面使用 `zhanghai/ComposePreference` 实现，包含“提醒通知”“节假日数据”和“关于”三个分类。
 
 ## 使用方式
 
@@ -49,10 +48,17 @@ Pixel Snooze 是一款本地优先、低侵入的 Android 辅助工具，用于�
 
 ## 调休日历
 
-应用实际读取的调休日历数据来源按优先级排列如下：
+应用判断今天是否休息时只读取本地日历，通知监听不发起网络请求。没有可用缓存时使用内置的 `app/src/main/assets/holiday.json`。
 
-1. 本地缓存：用户保存自定义数据地址或手动更新后保存到应用私有目录的 `holiday.json`。
-2. 内置数据：`app/src/main/assets/holiday.json`。
+- 使用默认地址时，应用比较缓存与内置数据，优先保证当年和下一年有数据，再比较最新有效年份及空年份。内置数据更完整或更新时会清除过期缓存。
+- 使用自定义地址时，应用优先读取该地址的有效缓存，升级应用不会用内置数据覆盖它。恢复默认会清除缓存和上次云端更新时间。
+
+自动更新由 WorkManager 在有网络时执行，实际时间受系统后台调度影响。
+
+- 通常每 7 天更新一次。当年数据缺失，或在 11 月、12 月发现下一年数据缺失时，改为每天一次。年份不存在或该年的 `holidays` 和 `workdays` 均为空都算缺失。所需数据补齐后恢复每 7 天一次。
+- 启动应用或回到首页时，如果距上次成功同步已满当前周期，或从未同步且缺少所需数据，应用会在后台尝试更新。下载或解析失败会保留原有数据，周期任务每个周期最多退避重试 3 次。
+- 如果默认数据源返回的日历不如内置数据完整，应用会保留本地数据，单独记录检查时间，避免在同一周期反复自动下载。此次检查不会计为云端更新。
+- 关闭自动更新会取消周期任务和启动、回到首页时的自动检查。仍可在首页点击“调休日历 → 更新”手动拉取。
 
 默认云端调休日历地址：
 
@@ -63,7 +69,7 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 用户也可以在设置页配置自己的云端节假日数据地址，用于港澳地区、美国或其他地区的节假日数据。自建数据格式和维护建议见
 [自建节假日数据指南](docs/custom-holiday-data.md)。
 
-应用会在用户保存自定义数据地址时先请求该地址做可用性检测，检测通过后立即缓存一份数据并保存 URL。后续只有在用户手动点击调休日历弹窗中的“更新”按钮时，才会再次请求当前配置的数据地址；应用不会在启动时自动后台拉取。
+保存自定义地址时，应用先下载并校验数据，成功后缓存数据并保存 URL。后续自动和手动更新都使用当前配置的地址。
 
 仓库中的 `json/holiday.json` 由 GitHub Actions 更新。workflow 每天北京时间 03:00 执行，也支持手动触发。执行时会从
 `NateScarlet/holiday-cn` 获取去年、今年和明年的 `yyyy.json`，把 `isOffDay: true` 写入 `holidays`、把
@@ -106,7 +112,7 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 - 关键词状态行，点击后弹出输入对话框。
 - 跳过按钮文本状态行，点击后弹出输入对话框。
 - 休息日规则状态行，点击后配置双休、单休、大小周、上 x 休 y 或完全自定义。
-- 调休日历状态行，点击后弹出可滚动的日历详情弹窗，分别展示休息日和调休上班日。
+- 调休日历状态行和详情弹窗显示上次云端更新时间及缺失年份，弹窗按年列出休息日和调休上班日。
 - 调休日历弹窗中的手动更新按钮。
 - 通知监听设置入口，已开启通知监听时按钮会禁用并显示已开启状态。
 - 自动跳过闹钟记录，当前最多保留最近 10 条。
@@ -123,6 +129,7 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 
 当前“节假日数据”部分包含：
 
+- 自动更新调休日历开关（默认开启）。
 - 云端数据地址配置。
 - 自建节假日数据指南入口。
 
@@ -144,7 +151,7 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 - 关键词、跳过按钮文本、休息日规则、临时休息状态、云端节假日数据地址、调休日历缓存和执行记录保存在本地。
 - Android 13 及以上的通知权限用于显示临时休息状态通知和调休/节假日提醒；拒绝权限不影响休息日判断。
 - 应用不会主动上传通知内容、用户设置或执行记录。
-- 保存自定义云端节假日数据地址或手动更新调休日历时，会请求用户当前配置的 `holiday.json`。
+- 自动或手动更新时会请求默认或自定义的 `holiday.json`，保存新地址时会请求该地址进行校验。
 
 ## 技术栈
 
@@ -154,6 +161,7 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 - Compose Material Icons Extended
 - ComposePreference
 - Koin
+- AndroidX WorkManager
 - Android `NotificationListenerService`
 - Android Gradle Plugin 9.2.1
 - Kotlin 2.4.0
@@ -168,6 +176,7 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 app/src/main/java/vip/mystery0/pixel/snooze
 ├── PixelSnoozeApplication.kt
 ├── MainActivity.kt
+├── RestScheduleActivity.kt
 ├── SettingsActivity.kt
 ├── di
 │   └── AppModule.kt
@@ -176,8 +185,11 @@ app/src/main/java/vip/mystery0/pixel/snooze
 ├── holiday
 │   ├── AssetHolidayDataSource.kt
 │   ├── HolidayCalendar.kt
+│   ├── HolidayDataConfig.kt
 │   ├── HolidayDataSource.kt
 │   ├── HolidayRepository.kt
+│   ├── HolidaySyncScheduler.kt
+│   ├── HolidaySyncWorker.kt
 │   └── LocalFirstHolidayDataSource.kt
 ├── notification
 │   ├── AlarmDismissActionFinder.kt
@@ -186,26 +198,37 @@ app/src/main/java/vip/mystery0/pixel/snooze
 │   └── PixelSnoozeNotificationListenerService.kt
 ├── preferences
 │   └── UserPreferencesRepository.kt
+├── reminder
+│   ├── HolidayReminderNotification.kt
+│   ├── HolidayReminderReceiver.kt
+│   └── HolidayReminderScheduler.kt
 ├── schedule
 │   ├── RestDayRepository.kt
 │   ├── RestSchedulePreferencesRepository.kt
 │   └── RestScheduleRule.kt
 ├── temporaryrest
+│   ├── TemporaryRestActionReceiver.kt
+│   ├── TemporaryRestActions.kt
 │   ├── TemporaryRestManager.kt
 │   ├── TemporaryRestPreferencesRepository.kt
 │   ├── TemporaryRestState.kt
 │   ├── TemporaryRestStatusNotification.kt
 │   └── TemporaryRestTileService.kt
-└── ui
-    ├── home
-    │   ├── CustomScheduleCalendar.kt
-    │   ├── HomeScreen.kt
-    │   ├── RestScheduleDialog.kt
-    │   └── TemporaryRestCard.kt
-    ├── settings
-    │   └── SettingsScreen.kt
-    └── theme
-        └── Theme.kt
+├── ui
+│   ├── home
+│   │   ├── AlarmHistoryContent.kt
+│   │   ├── HomeScreen.kt
+│   │   ├── OnboardingGuideDialog.kt
+│   │   └── TemporaryRestCard.kt
+│   ├── schedule
+│   │   └── RestScheduleScreen.kt
+│   ├── settings
+│   │   └── SettingsScreen.kt
+│   └── theme
+│       └── Theme.kt
+└── widget
+    ├── HolidaySnoozeWidget.kt
+    └── HolidaySnoozeWidgetReceiver.kt
 ```
 
 ## 核心模块
@@ -213,7 +236,8 @@ app/src/main/java/vip/mystery0/pixel/snooze
 - `PixelSnoozeNotificationListenerService`：通知监听入口，负责过滤目标时钟应用通知并执行跳过流程。
 - `AlarmNotificationParser`：读取通知标题和正文，并判断是否命中关键词。
 - `AlarmDismissActionFinder`：从通知 actions 中查找匹配的跳过或关闭操作。
-- `HolidayRepository`：加载和刷新节假日休息日与调休上班日数据，并暴露当前调休日历数据。
+- `HolidayRepository`：合并并发刷新请求，发布日历和同步时间，并通知小部件刷新。
+- `HolidaySyncScheduler` 与 `HolidaySyncWorker`：管理唯一周期任务，联网更新日历并在失败后重试。
 - `RestDayRepository`：组合临时休息状态、节假日数据、调休上班日和用户本地规则，判断今天是否休息。
 - `RestSchedulePreferencesRepository`：使用 `SharedPreferences` 保存用户选择的休息日规则和自定义日期。
 - `TemporaryRestManager`：统一管理临时休息状态变更，并同步状态通知和快捷设置磁贴。
@@ -221,7 +245,7 @@ app/src/main/java/vip/mystery0/pixel/snooze
 - `HolidayReminderScheduler`：管理调休与节假日提醒定时任务的安排与取消。
 - `HolidayReminderReceiver`：接收定时和系统广播，检查明日作息并在命中时发送通知。
 - `HolidayReminderNotification`：构建并展示明日调休上班或节假日休息的提醒通知。
-- `LocalFirstHolidayDataSource`：优先读取本地缓存，缓存不存在或无效时回退到内置 assets 数据；保存自定义数据地址或手动更新时拉取云端数据并写入本地缓存。
+- `LocalFirstHolidayDataSource`：按数据源选择本地缓存或内置数据，负责下载、校验和替换缓存。
 - `AssetHolidayDataSource`：解析内置或缓存的 `holiday.json`。
 - `UserPreferencesRepository`：使用 `SharedPreferences` 保存关键词、跳过按钮文本和云端节假日数据地址。
 - `AlarmHistoryRepository`：使用 `SharedPreferences` 保存自动跳过记录和通知处理记录。

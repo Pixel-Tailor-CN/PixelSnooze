@@ -2,8 +2,6 @@ package vip.mystery0.pixel.snooze.ui.settings
 
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +50,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Sync
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.core.content.ContextCompat
 import me.zhanghai.compose.preference.SwitchPreference
@@ -77,7 +78,10 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val scope = rememberCoroutineScope()
+    var autoUpdateHoliday by remember {
+        mutableStateOf(preferencesRepository.isAutoUpdateHolidayEnabled())
+    }
     var holidayDataUrl by remember { mutableStateOf(preferencesRepository.holidayDataUrl()) }
     var isUsingDefaultHolidayDataUrl by remember {
         mutableStateOf(preferencesRepository.isUsingDefaultHolidayDataUrl())
@@ -233,6 +237,18 @@ fun SettingsScreen(
                     key = "category_holiday_data",
                     title = { Text("节假日数据") }
                 )
+                item(key = "auto_update_holiday", contentType = "SwitchPreference") {
+                    SwitchPreference(
+                        value = autoUpdateHoliday,
+                        onValueChange = { enabled ->
+                            autoUpdateHoliday = enabled
+                            holidayRepository.setAutoUpdateEnabled(enabled)
+                        },
+                        title = { Text("自动更新调休日历") },
+                        summary = { Text("有网络时定期在后台更新调休日历，跨年或当年数据缺失时自动加快重试") },
+                        icon = { Icon(Icons.Rounded.Sync, contentDescription = null) }
+                    )
+                }
                 item(key = "holiday_data_url", contentType = "Preference") {
                     Preference(
                         title = { Text("云端数据地址") },
@@ -318,47 +334,28 @@ fun SettingsScreen(
     }
 
     if (showHolidayDataUrlDialog) {
+        fun finishUpdate(message: String) {
+            holidayDataUrl = preferencesRepository.holidayDataUrl()
+            isUsingDefaultHolidayDataUrl = preferencesRepository.isUsingDefaultHolidayDataUrl()
+            showHolidayDataUrlDialog = false
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+
         HolidayDataUrlDialog(
             initialUrl = holidayDataUrl,
             onDismiss = { showHolidayDataUrlDialog = false },
-            onReset = {
-                preferencesRepository.resetHolidayDataUrl()
-                holidayRepository.clearCacheAndReload()
-                holidayDataUrl = preferencesRepository.holidayDataUrl()
-                isUsingDefaultHolidayDataUrl =
-                    preferencesRepository.isUsingDefaultHolidayDataUrl()
-                showHolidayDataUrlDialog = false
-                Toast.makeText(context, "已恢复默认节假日数据地址", Toast.LENGTH_SHORT).show()
-            },
             onSave = { url, onComplete ->
-                if (url.isEmpty()) {
-                    preferencesRepository.resetHolidayDataUrl()
-                    holidayRepository.clearCacheAndReload()
-                    holidayDataUrl = preferencesRepository.holidayDataUrl()
-                    isUsingDefaultHolidayDataUrl =
-                        preferencesRepository.isUsingDefaultHolidayDataUrl()
-                    showHolidayDataUrlDialog = false
-                    Toast.makeText(context, "已恢复默认节假日数据地址", Toast.LENGTH_SHORT).show()
-                    onComplete(null)
-                } else {
-                    holidayRepository.refreshFromRemoteUrl(url) { result ->
-                        mainHandler.post {
-                            if (result.success) {
-                                preferencesRepository.updateHolidayDataUrl(url)
-                                holidayDataUrl = preferencesRepository.holidayDataUrl()
-                                isUsingDefaultHolidayDataUrl =
-                                    preferencesRepository.isUsingDefaultHolidayDataUrl()
-                                showHolidayDataUrlDialog = false
-                                Toast.makeText(
-                                    context,
-                                    "节假日数据已检测并缓存",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                onComplete(null)
-                            } else {
-                                onComplete(result.errorMessage ?: "节假日数据不可用")
-                            }
-                        }
+                scope.launch {
+                    val result = if (url.isEmpty()) {
+                        holidayRepository.resetToDefault().await()
+                    } else {
+                        holidayRepository.switchSource(url).await()
+                    }
+                    if (result.success) {
+                        finishUpdate(if (url.isEmpty()) "已恢复默认节假日数据地址" else "节假日数据已检测并缓存")
+                        onComplete(null)
+                    } else {
+                        onComplete(result.errorMessage ?: "节假日数据不可用")
                     }
                 }
             }
@@ -370,12 +367,26 @@ fun SettingsScreen(
 private fun HolidayDataUrlDialog(
     initialUrl: String,
     onDismiss: () -> Unit,
-    onReset: () -> Unit,
     onSave: (String, (String?) -> Unit) -> Unit
 ) {
     var input by remember(initialUrl) { mutableStateOf(initialUrl) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var isChecking by remember { mutableStateOf(false) }
+    var restoring by remember { mutableStateOf(false) }
+
+    fun submit(url: String) {
+        if (!url.isSupportedHolidayDataUrl()) {
+            errorText = "请输入有效的 https:// 地址"
+            return
+        }
+        isChecking = true
+        restoring = url.isEmpty()
+        errorText = null
+        onSave(url) { failureMessage ->
+            isChecking = false
+            errorText = failureMessage
+        }
+    }
 
     AlertDialog(
         onDismissRequest = {
@@ -398,7 +409,7 @@ private fun HolidayDataUrlDialog(
                     supportingText = {
                         Text(
                             errorText ?: if (isChecking) {
-                                "正在检测并缓存节假日数据"
+                                if (restoring) "正在恢复默认数据" else "正在检测并缓存节假日数据"
                             } else {
                                 "留空或恢复默认将使用内置的默认数据源。"
                             }
@@ -413,27 +424,15 @@ private fun HolidayDataUrlDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    val normalizedUrl = input.trim()
-                    if (!normalizedUrl.isSupportedHolidayDataUrl()) {
-                        errorText = "请输入有效的 https:// 地址"
-                    } else {
-                        isChecking = true
-                        errorText = null
-                        onSave(normalizedUrl) { failureMessage ->
-                            isChecking = false
-                            errorText = failureMessage
-                        }
-                    }
-                },
+                onClick = { submit(input.trim()) },
                 enabled = !isChecking
             ) {
-                Text(if (isChecking) "检测中" else "保存")
+                Text(if (isChecking && !restoring) "检测中" else "保存")
             }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onReset, enabled = !isChecking) {
+                TextButton(onClick = { submit("") }, enabled = !isChecking) {
                     Text("恢复默认")
                 }
                 TextButton(onClick = onDismiss, enabled = !isChecking) {

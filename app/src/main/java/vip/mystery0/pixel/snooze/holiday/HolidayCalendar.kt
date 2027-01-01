@@ -7,6 +7,15 @@ data class HolidayCalendar(
 ) {
     val holidays: Set<LocalDate> = years.flatMap { it.holidays }.toSet()
     val workdays: Set<LocalDate> = years.flatMap { it.workdays }.toSet()
+    internal val populatedYears = years.filter { it.holidays.isNotEmpty() || it.workdays.isNotEmpty() }
+        .map { it.year }.toSet()
+
+    fun missingYears(today: LocalDate): List<Int> = buildList {
+        if (today.year !in populatedYears) add(today.year)
+        if (today.monthValue >= 11 && today.year + 1 !in populatedYears) add(today.year + 1)
+    }
+
+    fun syncIntervalDays(today: LocalDate): Long = if (missingYears(today).isEmpty()) 7L else 1L
 
     fun holidayCount(): Int = holidays.size
 

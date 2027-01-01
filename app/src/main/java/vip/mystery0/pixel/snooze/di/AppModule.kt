@@ -3,9 +3,10 @@ package vip.mystery0.pixel.snooze.di
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 import vip.mystery0.pixel.snooze.history.AlarmHistoryRepository
-import vip.mystery0.pixel.snooze.holiday.HolidayDataSource
 import vip.mystery0.pixel.snooze.holiday.HolidayRepository
+import vip.mystery0.pixel.snooze.holiday.HolidaySyncScheduler
 import vip.mystery0.pixel.snooze.holiday.LocalFirstHolidayDataSource
+import vip.mystery0.pixel.snooze.holiday.RefreshableHolidayDataSource
 import vip.mystery0.pixel.snooze.notification.AlarmDismissActionFinder
 import vip.mystery0.pixel.snooze.notification.AlarmNotificationParser
 import vip.mystery0.pixel.snooze.preferences.UserPreferencesRepository
@@ -18,13 +19,15 @@ import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestManager
 import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestStatusNotification
 
 val appModule = module {
-    single<HolidayDataSource> {
+    single<RefreshableHolidayDataSource> {
+        val preferences = get<UserPreferencesRepository>()
         LocalFirstHolidayDataSource(
             context = androidContext(),
-            remoteUrlProvider = { get<UserPreferencesRepository>().holidayDataUrl() }
+            preferences = preferences
         )
     }
-    single { HolidayRepository(get()) }
+    single { HolidaySyncScheduler(androidContext(), get()) }
+    single { HolidayRepository(androidContext(), get(), get(), get()) }
     single { RestSchedulePreferencesRepository(androidContext()) }
     single { TemporaryRestPreferencesRepository(androidContext()) }
     single { TemporaryRestStatusNotification(androidContext()) }

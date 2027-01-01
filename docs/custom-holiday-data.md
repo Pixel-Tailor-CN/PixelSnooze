@@ -122,7 +122,7 @@ https://github.com/example/holiday-data/blob/main/holiday.json
 https://raw.githubusercontent.com/example/holiday-data/refs/heads/main/holiday.json
 ```
 
-首次保存该 URL 时，Pixel Snooze 会先检测地址并缓存一份可用数据。之后如果你更新了云端文件，Pixel Snooze 不会自动后台拉取，需要在应用内手动点击“调休日历”的“更新”按钮。
+首次保存该 URL 时，Pixel Snooze 会先检测地址并缓存一份可用数据。之后默认会在有网络时定期从该地址更新。你可以在“设置 → 节假日数据”关闭“自动更新调休日历”，也可以随时在首页点击“调休日历 → 更新”。
 
 ## 检查清单
 
@@ -153,8 +153,8 @@ https://raw.githubusercontent.com/example/holiday-data/refs/heads/main/holiday.j
 
 ### 检测或更新失败会怎样？
 
-保存自定义 URL 时检测失败，Pixel Snooze 不会保存该 URL，也不会替换当前可用数据。后续手动更新失败时，Pixel Snooze 会保留当前可用的本地缓存或内置数据。请检查 URL 是否能直接访问、HTTP 状态码是否正常、JSON 格式是否正确。
+保存自定义 URL 时检测失败，Pixel Snooze 不会保存该 URL，也不会替换当前可用数据。后续自动或手动更新失败时，Pixel Snooze 会保留当前可用的本地缓存或内置数据。请检查 URL 是否能直接访问、HTTP 状态码是否正常、JSON 格式是否正确。
 
 ### 恢复默认会怎样？
 
-恢复默认会清除当前节假日数据缓存并回到应用内置数据源。之后如果你在“调休日历”里手动更新，应用会重新请求默认云端数据地址。
+恢复默认会清除当前节假日数据缓存和上次同步时间，重新使用应用内置数据。后续自动和手动更新都会请求默认云端数据地址。
