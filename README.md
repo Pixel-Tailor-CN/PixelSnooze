@@ -163,9 +163,9 @@ https://raw.githubusercontent.com/Pixel-Tailor-CN/PixelSnooze/refs/heads/main/js
 - Koin
 - AndroidX WorkManager
 - Android `NotificationListenerService`
-- Android Gradle Plugin 9.2.1
-- Kotlin 2.4.0
-- compileSdk 37
+- Android Gradle Plugin 9.5.3
+- Kotlin 2.5.0
+- compileSdk 37.2
 - targetSdk 37
 - minSdk 31
 - Java 21
