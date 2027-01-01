@@ -283,6 +283,12 @@ SIGN_KEY_PASSWORD=your-key-password
 
 也可以使用同名环境变量提供这些值。
 
+## 自动发版与 Google Play 发布
+
+- [Release 工作流](.github/workflows/release.yml)：推送 `v*` 标签后自动同步最新 `json/holiday.json`、构建签名 AAB 与通用 APK、创建 GitHub Release，并将签名 AAB 与 `CHANGELOG.md` 本地化更新日志提交至 Google Play `production` 正式渠道审核。
+- [Google Play 内部测试工作流](.github/workflows/google-play-internal.yml)：当 `main` 主分支推送的最后一个提交信息包含 `ci`（不区分大小写）或手动触发 `workflow_dispatch` 时，构建签名 AAB 并发布到 Google Play `internal` 内部测试轨道（不创建 GitHub Release）。
+- 服务账号权限、GitHub Secrets 与常见问题见 [Google Play 自动发布说明](docs/google-play-publishing.md)。
+
 ## 当前限制
 
 - 当前仅适配 Google/AOSP 时钟应用包名。
