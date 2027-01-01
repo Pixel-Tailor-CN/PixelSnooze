@@ -137,7 +137,7 @@ class UserPreferencesRepository(context: Context) {
     }
 }
 
-private fun String?.toDismissWordList(): List<String> {
+internal fun String?.toDismissWordList(): List<String> {
     if (isNullOrBlank()) return emptyList()
     return split('\n', ',', '，', ';', '；', '、')
         .map { it.trim() }

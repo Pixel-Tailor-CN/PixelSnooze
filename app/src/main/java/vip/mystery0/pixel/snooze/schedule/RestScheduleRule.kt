@@ -111,14 +111,7 @@ fun RestScheduleRule.isScheduleRestDay(date: LocalDate): Boolean {
         }
 
         is RestScheduleRule.HolidayAndAlternatingWeek -> {
-            val currentWeekStart = date.startOfWeek()
-            val weeksBetween = ChronoUnit.WEEKS.between(anchorWeekStartDate, currentWeekStart)
-            val currentWeekType = if (floorMod(weeksBetween, 2L) == 0L) {
-                anchorWeekType
-            } else {
-                anchorWeekType.opposite()
-            }
-            val restDays = when (currentWeekType) {
+            val restDays = when (currentWeekType(date)) {
                 AlternatingWeekType.LARGE -> largeWeekRestDays
                 AlternatingWeekType.SMALL -> smallWeekRestDays
             }
@@ -126,9 +119,7 @@ fun RestScheduleRule.isScheduleRestDay(date: LocalDate): Boolean {
         }
 
         is RestScheduleRule.HolidayAndCycle -> {
-            val daysBetween = ChronoUnit.DAYS.between(anchorDate, date)
-            val currentIndex = floorMod(anchorDayIndex - 1L + daysBetween, cycleDays.toLong()) + 1
-            currentIndex.toInt() in restDayIndexes
+            currentCycleDayIndex(date) in restDayIndexes
         }
 
         is RestScheduleRule.Custom -> {
@@ -138,12 +129,30 @@ fun RestScheduleRule.isScheduleRestDay(date: LocalDate): Boolean {
     }
 }
 
-fun RestScheduleRule.summaryText(): String {
+fun RestScheduleRule.HolidayAndAlternatingWeek.currentWeekType(today: LocalDate): AlternatingWeekType {
+    val weeks = ChronoUnit.WEEKS.between(anchorWeekStartDate, today.startOfWeek())
+    return if (weeks % 2L == 0L) anchorWeekType else anchorWeekType.opposite()
+}
+
+fun RestScheduleRule.HolidayAndCycle.currentCycleDayIndex(today: LocalDate): Int {
+    val days = ChronoUnit.DAYS.between(anchorDate, today)
+    return floorMod(anchorDayIndex - 1L + days, cycleDays.toLong()).toInt() + 1
+}
+
+fun RestScheduleRule.shortName() = when (this) {
+    RestScheduleRule.HolidayAndWeekend -> "双休"
+    is RestScheduleRule.HolidayAndSingleDayOff -> "单休"
+    is RestScheduleRule.HolidayAndAlternatingWeek -> "大小周"
+    is RestScheduleRule.HolidayAndCycle -> "${cycleDays} 天周期"
+    is RestScheduleRule.Custom -> "自定义"
+}
+
+fun RestScheduleRule.summaryText(today: LocalDate = LocalDate.now()): String {
     return when (this) {
         RestScheduleRule.HolidayAndWeekend -> "节假日 + 双休"
         is RestScheduleRule.HolidayAndSingleDayOff -> "节假日 + 单休（${restDayOfWeek.displayText()}）"
         is RestScheduleRule.HolidayAndAlternatingWeek -> {
-            "节假日 + 大小周（本周锚点：${anchorWeekType.displayText()}）"
+            "节假日 + 大小周（本周按${currentWeekType(today).displayText()}计算）"
         }
         is RestScheduleRule.HolidayAndCycle -> {
             val restSummary = if (restDayIndexes.isEmpty()) {
@@ -151,7 +160,7 @@ fun RestScheduleRule.summaryText(): String {
             } else {
                 "第 ${restDayIndexes.sorted().joinToString("、")} 天休息"
             }
-            "节假日 + $cycleDays 天周期（$restSummary）"
+            "节假日 + $cycleDays 天周期（今天第 ${currentCycleDayIndex(today)} 天，$restSummary）"
         }
         is RestScheduleRule.Custom -> "完全自定义"
     }

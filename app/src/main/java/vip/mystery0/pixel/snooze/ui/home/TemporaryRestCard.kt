@@ -6,224 +6,140 @@ import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.widget.Toast
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SelectableDates
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import vip.mystery0.pixel.snooze.R
-import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestState
-import vip.mystery0.pixel.snooze.temporaryrest.TemporaryRestTileService
-import vip.mystery0.pixel.snooze.temporaryrest.isActive
-import vip.mystery0.pixel.snooze.temporaryrest.summaryText
+import androidx.compose.ui.res.painterResource
 import java.time.LocalDate
+import vip.mystery0.pixel.snooze.R
+import vip.mystery0.pixel.snooze.temporaryrest.*
+import vip.mystery0.pixel.snooze.ui.component.*
 
 @Composable
 fun TemporaryRestCard(
     state: TemporaryRestState,
+    today: LocalDate,
     onCheckedChange: (Boolean) -> Unit,
-    onConfigure: () -> Unit,
-    onAddTile: () -> Unit
+    onConfigure: () -> Unit
 ) {
-    val today = LocalDate.now()
-    val isActive = state.isActive(today)
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        tonalElevation = if (isActive) 4.dp else 1.dp,
-        color = if (isActive) {
-            MaterialTheme.colorScheme.secondaryContainer
+    val active = state.isActive(today)
+    val colors = MaterialTheme.colorScheme
+    val badgeColor = if (active) colors.primary else colors.primaryContainer
+    val iconColor = if (active) colors.onPrimary else colors.onPrimaryContainer
+    SettingsGroup(2, active = { active }) { index ->
+        if (index == 0) {
+            SettingsSwitchPreference(
+                value = active, onValueChange = onCheckedChange,
+                title = { Text("临时休息") },
+                summary = { Text(if (active) state.summaryText(today) else "临时请假时，今天按休息日处理") },
+                icon = { SettingsIconBadge(painterResource(R.drawable.ic_temporary_rest), badgeColor, iconColor) }
+            )
         } else {
-            MaterialTheme.colorScheme.surface
-        },
-        shape = MaterialTheme.shapes.medium
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(onClick = onConfigure)
-                        .padding(vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "临时休息模式",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = if (isActive) {
-                            state.summaryText(today)
-                        } else {
-                            "临时请假时，将今天直接按休息日处理"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = isActive,
-                    onCheckedChange = onCheckedChange
-                )
-            }
-            TextButton(
-                onClick = onAddTile,
-                modifier = Modifier.align(Alignment.End)
-            ) {
-                Text("添加快捷设置磁贴")
-            }
+            SettingsPreference(
+                title = { Text(if (active) "修改有效时长" else "设置有效时长") },
+                icon = { SettingsIconBadge(Icons.Rounded.Schedule, badgeColor, iconColor) },
+                showChevron = true, onClick = onConfigure
+            )
         }
     }
 }
+
+private enum class DurationChoice { TODAY, DATE, MANUAL }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TemporaryRestDurationDialog(
     state: TemporaryRestState,
-    onEnableToday: () -> Unit,
-    onEnableUntil: (LocalDate) -> Unit,
-    onEnableUntilDisabled: () -> Unit,
+    today: LocalDate,
+    onApply: (LocalDate?) -> Unit,
     onDisable: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val today = LocalDate.now()
-    var showDatePicker by remember { mutableStateOf(false) }
-    var dateValidationError by remember { mutableStateOf(false) }
-
-    if (showDatePicker) {
-        val initialDate = (state as? TemporaryRestState.UntilDate)
-            ?.endDate
-            ?.takeUnless { it.isBefore(today) }
-            ?: today
-        val datePickerState = androidx.compose.material3.rememberDatePickerState(
-            initialSelectedDateMillis = initialDate.toEpochDay() * MILLIS_PER_DAY,
+    val active = state.isActive(today)
+    var endDate by rememberSaveable {
+        mutableStateOf((state as? TemporaryRestState.UntilDate)?.endDate?.takeIf { it > today })
+    }
+    var choice by rememberSaveable {
+        mutableStateOf(when {
+            state == TemporaryRestState.UntilDisabled -> DurationChoice.MANUAL
+            endDate != null -> DurationChoice.DATE
+            else -> DurationChoice.TODAY
+        })
+    }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var invalid by rememberSaveable { mutableStateOf(false) }
+    if (picking) {
+        val picker = rememberDatePickerState(
+            initialSelectedDateMillis = maxOf(endDate ?: today, today).toEpochDay() * MILLIS_PER_DAY,
             selectableDates = remember(today) {
                 object : SelectableDates {
-                    override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                        return utcTimeMillis / MILLIS_PER_DAY >= today.toEpochDay()
-                    }
+                    override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= today.toEpochDay() * MILLIS_PER_DAY
                 }
             }
         )
+        val back = { picking = false; invalid = false }
         DatePickerDialog(
-            onDismissRequest = {
-                dateValidationError = false
-                showDatePicker = false
-            },
+            onDismissRequest = back,
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        val selectedDate = datePickerState.selectedDateMillis
-                            ?.let { LocalDate.ofEpochDay(it / MILLIS_PER_DAY) }
-                            ?: today
-                        if (selectedDate.isBefore(LocalDate.now())) {
-                            dateValidationError = true
-                        } else {
-                            onEnableUntil(selectedDate)
+                TextButton(enabled = picker.selectedDateMillis != null, onClick = {
+                    picker.selectedDateMillis?.let {
+                        val date = LocalDate.ofEpochDay(it / MILLIS_PER_DAY)
+                        if (date < LocalDate.now()) invalid = true else {
+                            endDate = date
+                            choice = DurationChoice.DATE
+                            back()
                         }
                     }
-                ) {
-                    Text("确定")
-                }
+                }) { Text("确定") }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        dateValidationError = false
-                        showDatePicker = false
-                    }
-                ) {
-                    Text("返回")
-                }
-            }
+            dismissButton = { TextButton(onClick = back) { Text("返回") } }
         ) {
-            Column {
-                DatePicker(state = datePickerState)
-                if (dateValidationError) {
-                    Text(
-                        text = "日期已经变化，请重新选择今天或之后的日期",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-                    )
-                }
-            }
+            if (invalid) Text("请重新选择今天或之后的日期", color = MaterialTheme.colorScheme.error)
+            DatePicker(picker)
         }
         return
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("临时休息模式") },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "开启期间，Pixel Snooze 会将今天直接按休息日处理，原有休息日规则不会改变。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                TextButton(
-                    onClick = onEnableToday,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("仅今天")
+    AppEditDialog(
+        title = "临时休息", onDismiss = onDismiss,
+        confirmLabel = if (active) "保存" else "开启",
+        onConfirm = {
+            val now = LocalDate.now()
+            when (choice) {
+                DurationChoice.TODAY -> onApply(now)
+                DurationChoice.MANUAL -> onApply(null)
+                DurationChoice.DATE -> {
+                    val date = endDate
+                    if (date == null || date < now) invalid = true else onApply(date)
                 }
-                TextButton(
-                    onClick = {
-                        dateValidationError = false
-                        showDatePicker = true
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("选择结束日期")
-                }
-                TextButton(
-                    onClick = onEnableUntilDisabled,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("直到手动关闭")
-                }
-                if (state.isActive(today)) {
-                    TextButton(
-                        onClick = onDisable,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("关闭临时休息")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
             }
         }
-    )
+    ) {
+        Text("开启期间，今天按休息日处理，原有排班规则保持不变。")
+        val choices = DurationChoice.entries
+        SettingsGroup(choices.size, Modifier.selectableGroup(), active = { choices[it] == choice }) { index ->
+            val option = choices[index]
+            val (title, summary) = when (option) {
+                DurationChoice.TODAY -> "仅今天" to "次日自动恢复原排班"
+                DurationChoice.DATE -> "至指定日期" to (endDate?.let { "有效至 ${it.year} 年 ${it.monthValue} 月 ${it.dayOfMonth} 日（含当天）" }
+                    ?: "点击选择结束日期 ›")
+                DurationChoice.MANUAL -> "直到手动关闭" to "持续按休息日处理"
+            }
+            SettingsRadioPreference(title, summary, option == choice) {
+                invalid = false
+                if (option == DurationChoice.DATE) picking = true else choice = option
+            }
+        }
+        if (invalid) Text("日期已经变化，请重新选择结束日期", color = MaterialTheme.colorScheme.error)
+        if (active) TextButton(onClick = onDisable) {
+            Text("立即关闭临时休息", color = MaterialTheme.colorScheme.error)
+        }
+    }
 }
 
 fun requestTemporaryRestTile(context: Context) {

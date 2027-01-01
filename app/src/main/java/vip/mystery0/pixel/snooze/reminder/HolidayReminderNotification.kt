@@ -29,7 +29,7 @@ class HolidayReminderNotification(
         }
         createChannel()
         val title = "明日调休上班提醒"
-        val content = "明天（${date.monthValue}月${date.dayOfMonth}日）为调休上班日，闹钟将正常响铃，请注意作息。"
+        val content = "明天（${date.monthValue}月${date.dayOfMonth}日）为调休上班日，请确认闹钟与作息安排。"
         notify(NOTIFICATION_ID_WORKDAY, title, content)
     }
 
@@ -40,7 +40,7 @@ class HolidayReminderNotification(
         }
         createChannel()
         val title = "明日节假日休息提醒"
-        val content = "明天（${date.monthValue}月${date.dayOfMonth}日）为节假日休息日，符合条件的闹钟将自动跳过。"
+        val content = "明天（${date.monthValue}月${date.dayOfMonth}日）为节假日休息日，请确认休息日规则与闹钟设置。"
         notify(NOTIFICATION_ID_HOLIDAY, title, content)
     }
 
@@ -70,6 +70,12 @@ class HolidayReminderNotification(
         Log.i(TAG, "Posted reminder notification id=$notificationId: $title")
     }
 
+    fun canPostReminders(): Boolean {
+        val manager = notificationManager ?: return false
+        return hasNotificationPermission() && manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     private fun hasNotificationPermission(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(
@@ -78,13 +84,18 @@ class HolidayReminderNotification(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun ensureChannel() {
+        val manager = notificationManager ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) createChannel()
+    }
+
     private fun createChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID,
             "调休与节假日提醒",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "在调休上班或节假日休息的前一天晚上发出提醒"
+            description = "在调休上班或节假日休息的前一天发出提醒"
         }
         notificationManager.createNotificationChannel(channel)
     }

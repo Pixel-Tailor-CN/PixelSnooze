@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,18 +21,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import vip.mystery0.pixel.snooze.ui.theme.AppDimens
 
 /** 分组列表的区段与条目模型。 */
 data class SettingsSection(
@@ -60,10 +67,10 @@ fun SettingsRowContainer(
             .fillMaxWidth()
             .clip(
                 RoundedCornerShape(
-                    topStart = if (first) 24.dp else 4.dp,
-                    topEnd = if (first) 24.dp else 4.dp,
-                    bottomStart = if (last) 24.dp else 4.dp,
-                    bottomEnd = if (last) 24.dp else 4.dp,
+                    topStart = if (first) AppDimens.GroupOuterRadius else AppDimens.GroupInnerRadius,
+                    topEnd = if (first) AppDimens.GroupOuterRadius else AppDimens.GroupInnerRadius,
+                    bottomStart = if (last) AppDimens.GroupOuterRadius else AppDimens.GroupInnerRadius,
+                    bottomEnd = if (last) AppDimens.GroupOuterRadius else AppDimens.GroupInnerRadius,
                 )
             )
             .background(
@@ -74,7 +81,7 @@ fun SettingsRowContainer(
                 }
             )
     ) {
-        content()
+        CompositionLocalProvider(LocalActiveRow provides active) { content() }
     }
 }
 
@@ -87,14 +94,14 @@ fun SettingsIconBadge(
 ) {
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(AppDimens.IconBadgeSize)
             .background(containerColor, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(AppDimens.IconBadgeGlyphSize),
             tint = contentColor
         )
     }
@@ -133,9 +140,9 @@ fun SettingsPreference(
                     } else {
                         Icons.AutoMirrored.Rounded.KeyboardArrowRight
                     },
-                    contentDescription = if (external) "打开外部链接" else null,
+                    contentDescription = if (external) "打开外部页面" else null,
                     modifier = Modifier.alpha(if (enabled) 1f else 0.38f),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = LocalContentColor.current,
                 )
             }
         } else {
@@ -185,11 +192,14 @@ private fun SettingsRow(
     enabled: Boolean,
     trailing: (@Composable () -> Unit)?,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val titleColor = if (LocalActiveRow.current) colors.onSecondaryContainer else colors.onSurface
+    val summaryColor = if (LocalActiveRow.current) colors.onSecondaryContainer else colors.onSurfaceVariant
     Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = if (summary == null) 56.dp else 72.dp)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = AppDimens.RowHorizontalPadding, vertical = AppDimens.RowVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -199,7 +209,7 @@ private fun SettingsRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(AppDimens.IconBadgeSize)
                         .alpha(if (enabled) 1f else 0.38f),
                     contentAlignment = Alignment.Center
                 ) {
@@ -212,7 +222,7 @@ private fun SettingsRow(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             CompositionLocalProvider(
-                LocalContentColor provides MaterialTheme.colorScheme.onSurface.copy(
+                LocalContentColor provides titleColor.copy(
                     alpha = if (enabled) 1f else 0.6f,
                 )
             ) {
@@ -220,7 +230,7 @@ private fun SettingsRow(
             }
             if (summary != null) {
                 CompositionLocalProvider(
-                    LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                    LocalContentColor provides summaryColor.copy(
                         alpha = if (enabled) 1f else 0.6f,
                     )
                 ) {
@@ -228,6 +238,36 @@ private fun SettingsRow(
                 }
             }
         }
-        trailing?.invoke()
+        CompositionLocalProvider(LocalContentColor provides summaryColor) { trailing?.invoke() }
     }
+}
+
+private val LocalActiveRow = staticCompositionLocalOf { false }
+
+@Composable
+fun SettingsIconBadge(
+    painter: Painter,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    tint: Color = MaterialTheme.colorScheme.onPrimaryContainer
+) {
+    Box(Modifier.size(AppDimens.IconBadgeSize).background(containerColor, CircleShape), Alignment.Center) {
+        Icon(painter, null, Modifier.size(if (tint == Color.Unspecified) 22.dp else AppDimens.IconBadgeGlyphSize), tint)
+    }
+}
+
+@Composable
+fun SettingsRadioPreference(
+    title: String,
+    summary: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    SettingsRow(
+        modifier = Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick),
+        title = { Text(title, fontWeight = if (selected) FontWeight.SemiBold else null) },
+        summary = { Text(summary) },
+        icon = { RadioButton(selected, onClick = null, modifier = Modifier.clearAndSetSemantics {}) },
+        enabled = true,
+        trailing = null
+    )
 }

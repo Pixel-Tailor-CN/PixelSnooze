@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleTemporaryRestIntent(intent)
+        if (savedInstanceState == null) handleTemporaryRestIntent(intent)
         enableEdgeToEdge()
         setContent {
             PixelSnoozeTheme {
@@ -46,7 +46,6 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(this, SettingsActivity::class.java))
                     },
                     showTemporaryRestDialog = showTemporaryRestDialog,
-                    onShowTemporaryRestDialog = { showTemporaryRestDialog = true },
                     onHideTemporaryRestDialog = { showTemporaryRestDialog = false }
                 )
             }
@@ -65,6 +64,8 @@ class MainActivity : ComponentActivity() {
             TemporaryRestActions.DISABLE -> temporaryRestManager.disable()
             TemporaryRestActions.MANAGE,
             TileService.ACTION_QS_TILE_PREFERENCES -> showTemporaryRestDialog = true
+            else -> return
         }
+        intent.action = null
     }
 }

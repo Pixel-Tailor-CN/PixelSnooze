@@ -1,401 +1,217 @@
 package vip.mystery0.pixel.snooze.ui.schedule
 
+import android.content.Intent
 import android.widget.Toast
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import vip.mystery0.pixel.snooze.schedule.AlternatingWeekType
-import vip.mystery0.pixel.snooze.schedule.RestScheduleMode
-import vip.mystery0.pixel.snooze.schedule.RestSchedulePreferencesRepository
-import vip.mystery0.pixel.snooze.schedule.RestScheduleRule
-import vip.mystery0.pixel.snooze.schedule.displayText
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
+import vip.mystery0.pixel.snooze.schedule.*
+import vip.mystery0.pixel.snooze.ui.component.*
+import vip.mystery0.pixel.snooze.ui.theme.AppDimens
+import vip.mystery0.pixel.snooze.widget.HolidaySnoozeWidgetReceiver
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private const val MAX_CYCLE_DAYS = 60
+
+private fun window(today: LocalDate) = List(30) { today.plusDays(it.toLong()) }
+
+private data class ScheduleDraft(
+    val today: LocalDate,
+    val mode: RestScheduleMode,
+    val single: DayOfWeek,
+    val large: Set<DayOfWeek>,
+    val small: Set<DayOfWeek>,
+    val week: AlternatingWeekType,
+    val length: String,
+    val index: String,
+    val rests: Set<Int>,
+    val custom: Set<LocalDate>
+) : java.io.Serializable {
+    val days get() = length.toIntOrNull()?.takeIf { it in 1..MAX_CYCLE_DAYS }
+    val current get() = index.toIntOrNull()?.takeIf { it in 1..(days ?: 0) }
+
+    // 只比较实际将写入的模式，切换后再切回不会误触发保存或重设锚点。
+    fun differsFrom(original: ScheduleDraft): Boolean = mode != original.mode || when (mode) {
+        RestScheduleMode.HOLIDAY_AND_WEEKEND -> false
+        RestScheduleMode.HOLIDAY_AND_SINGLE_DAY_OFF -> single != original.single
+        RestScheduleMode.HOLIDAY_AND_ALTERNATING_WEEK ->
+            large != original.large || small != original.small || week != original.week
+        RestScheduleMode.HOLIDAY_AND_CYCLE ->
+            length != original.length || index != original.index || rests != original.rests
+        RestScheduleMode.CUSTOM -> custom != original.custom
+    }
+
+    // 跨午夜后只平移时间基准，保留用户对仍可编辑日期的修改。
+    fun shiftedTo(next: LocalDate, saved: Set<LocalDate>): ScheduleDraft {
+        val range = window(next).toSet()
+        val old = window(today).toSet()
+        val weeks = ChronoUnit.WEEKS.between(today.startOfWeek(), next.startOfWeek())
+        val cycleIndex = current?.let {
+            val offset = ChronoUnit.DAYS.between(today, next)
+            Math.floorMod(it - 1L + offset, length.toLong()) + 1
+        }
+        return copy(
+            today = next,
+            week = if (weeks % 2L == 0L) week else week.opposite(),
+            index = cycleIndex?.toString() ?: index,
+            custom = custom.intersect(range) + (saved - old)
+        )
+    }
+
+    fun save(repository: RestSchedulePreferencesRepository) {
+        when (mode) {
+            RestScheduleMode.HOLIDAY_AND_WEEKEND -> repository.updateHolidayAndWeekend()
+            RestScheduleMode.HOLIDAY_AND_SINGLE_DAY_OFF -> repository.updateSingleDayOff(single)
+            RestScheduleMode.HOLIDAY_AND_ALTERNATING_WEEK -> repository.updateAlternatingWeek(large, small, week)
+            RestScheduleMode.HOLIDAY_AND_CYCLE -> {
+                val count = requireNotNull(days)
+                repository.updateCycle(count, rests.filterTo(mutableSetOf()) { it in 1..count }, requireNotNull(current))
+            }
+            RestScheduleMode.CUSTOM -> {
+                repository.updateFutureCustomRestDates(window(today), custom)
+                repository.updateCustomMode()
+            }
+        }
+    }
+}
+
+private fun RestSchedulePreferencesRepository.loadDraft(today: LocalDate): ScheduleDraft {
+    val rule = currentRule()
+    val alternating = rule as? RestScheduleRule.HolidayAndAlternatingWeek
+    val cycle = rule as? RestScheduleRule.HolidayAndCycle
+    return ScheduleDraft(
+        today, rule.mode,
+        (rule as? RestScheduleRule.HolidayAndSingleDayOff)?.restDayOfWeek ?: DayOfWeek.SUNDAY,
+        alternating?.largeWeekRestDays ?: setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY),
+        alternating?.smallWeekRestDays ?: setOf(DayOfWeek.SUNDAY),
+        alternating?.currentWeekType(today) ?: AlternatingWeekType.LARGE,
+        cycle?.cycleDays?.toString() ?: "5",
+        cycle?.currentCycleDayIndex(today)?.toString() ?: "1",
+        cycle?.restDayIndexes ?: setOf(4, 5),
+        futureCustomRestDates(window(today))
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RestScheduleScreen(
     schedulePreferencesRepository: RestSchedulePreferencesRepository,
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val today = remember { LocalDate.now() }
-    val currentRule = remember { schedulePreferencesRepository.currentRule() }
-    val futureDates = remember(today) { (0L until 30L).map { today.plusDays(it) } }
-    var selectedMode by remember(currentRule) { mutableStateOf(currentRule.mode) }
-    var singleRestDay by remember(currentRule) {
-        mutableStateOf(
-            (currentRule as? RestScheduleRule.HolidayAndSingleDayOff)?.restDayOfWeek
-                ?: DayOfWeek.SUNDAY
-        )
+    val behavior = TopAppBarDefaults.pinnedScrollBehavior()
+    var draft by rememberSaveable { mutableStateOf(schedulePreferencesRepository.loadDraft(LocalDate.now())) }
+    var discard by rememberSaveable { mutableStateOf(false) }
+    val original = remember(draft.today) { schedulePreferencesRepository.loadDraft(draft.today) }
+    val hasUnsavedChanges = draft.differsFrom(original)
+    val cycle = draft.mode == RestScheduleMode.HOLIDAY_AND_CYCLE
+    val isFormValid = !cycle || draft.current != null
+
+    fun refreshDay() {
+        val now = LocalDate.now()
+        if (draft.today != now) {
+            draft = draft.shiftedTo(now, schedulePreferencesRepository.futureCustomRestDates(window(now)))
+        }
     }
-    var largeWeekRestDays by remember(currentRule) {
-        mutableStateOf(
-            (currentRule as? RestScheduleRule.HolidayAndAlternatingWeek)?.largeWeekRestDays
-                ?: setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
-        )
+
+    LifecycleResumeEffect(Unit) {
+        refreshDay()
+        onPauseOrDispose {}
     }
-    var smallWeekRestDays by remember(currentRule) {
-        mutableStateOf(
-            (currentRule as? RestScheduleRule.HolidayAndAlternatingWeek)?.smallWeekRestDays
-                ?: setOf(DayOfWeek.SUNDAY)
-        )
-    }
-    var anchorWeekType by remember(currentRule) {
-        mutableStateOf(
-            (currentRule as? RestScheduleRule.HolidayAndAlternatingWeek)?.anchorWeekType
-                ?: AlternatingWeekType.LARGE
-        )
-    }
-    var cycleDaysText by remember(currentRule) {
-        mutableStateOf(
-            (currentRule as? RestScheduleRule.HolidayAndCycle)?.cycleDays?.toString() ?: "5"
-        )
-    }
-    var todayIndexText by remember(currentRule) {
-        mutableStateOf(
-            (currentRule as? RestScheduleRule.HolidayAndCycle)?.anchorDayIndex?.toString() ?: "1"
-        )
-    }
-    var cycleRestIndexes by remember(currentRule) {
-        mutableStateOf(
-            (currentRule as? RestScheduleRule.HolidayAndCycle)?.restDayIndexes
-                ?: setOf(4, 5)
-        )
-    }
-    var customRestDates by remember(futureDates) {
-        mutableStateOf(schedulePreferencesRepository.futureCustomRestDates(futureDates))
-    }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = hasUnsavedChanges) { discard = true }
+    if (discard) DiscardChangesDialog({ discard = false }, onNavigateBack)
 
     Scaffold(
+        modifier = Modifier.nestedScroll(behavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭"
-                        )
-                    }
-                },
-                title = {
-                    Text(
-                        text = "休息日规则",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
+            AppTopBar("休息日规则", behavior, onBack = {
+                if (hasUnsavedChanges) discard = true else onNavigateBack()
+            })
         },
         bottomBar = {
-            Button(
-                onClick = {
-                    errorText = null
-                    val saved = when (selectedMode) {
-                        RestScheduleMode.HOLIDAY_AND_WEEKEND -> {
-                            schedulePreferencesRepository.updateHolidayAndWeekend()
-                            true
-                        }
-
-                        RestScheduleMode.HOLIDAY_AND_SINGLE_DAY_OFF -> {
-                            schedulePreferencesRepository.updateSingleDayOff(singleRestDay)
-                            true
-                        }
-
-                        RestScheduleMode.HOLIDAY_AND_ALTERNATING_WEEK -> {
-                            schedulePreferencesRepository.updateAlternatingWeek(
-                                largeWeekRestDays = largeWeekRestDays,
-                                smallWeekRestDays = smallWeekRestDays,
-                                anchorWeekType = anchorWeekType
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Button(
+                    enabled = hasUnsavedChanges && isFormValid,
+                    onClick = {
+                        if (draft.today != LocalDate.now()) {
+                            refreshDay()
+                            Toast.makeText(context, "日期已变化，请确认排班后保存", Toast.LENGTH_SHORT).show()
+                        } else {
+                            draft.save(schedulePreferencesRepository)
+                            context.sendBroadcast(
+                                Intent(context, HolidaySnoozeWidgetReceiver::class.java)
+                                    .setAction(HolidaySnoozeWidgetReceiver.ACTION_REFRESH_WIDGET)
                             )
-                            true
+                            Toast.makeText(context, "休息日规则已保存", Toast.LENGTH_SHORT).show()
+                            onNavigateBack()
                         }
-
-                        RestScheduleMode.HOLIDAY_AND_CYCLE -> {
-                            val cycleDays = cycleDaysText.toIntOrNull()
-                            val todayIndex = todayIndexText.toIntOrNull()
-                            if (cycleDays == null || todayIndex == null) {
-                                errorText = "请填写完整的数字"
-                                false
-                            } else if (cycleDays < 1 || todayIndex !in 1..cycleDays) {
-                                errorText = "今天是第几天必须在 1 到 $cycleDays 之间"
-                                false
-                            } else {
-                                schedulePreferencesRepository.updateCycle(
-                                    cycleDays = cycleDays,
-                                    restDayIndexes = cycleRestIndexes.filter { it in 1..cycleDays }
-                                        .toSet(),
-                                    todayIndex = todayIndex
-                                )
-                                true
-                            }
-                        }
-
-                        RestScheduleMode.CUSTOM -> {
-                            schedulePreferencesRepository.updateCustomMode()
-                            schedulePreferencesRepository.updateFutureCustomRestDates(
-                                futureDates = futureDates,
-                                restDates = customRestDates
-                            )
-                            true
-                        }
-                    }
-                    if (saved) {
-                        Toast.makeText(context, "休息日规则已保存", Toast.LENGTH_SHORT).show()
-                        onNavigateBack()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .navigationBarsPadding()
-            ) {
-                Text("确定")
+                    },
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+                        .padding(horizontal = AppDimens.PageHorizontalPadding, vertical = 12.dp)
+                        .heightIn(min = 52.dp)
+                ) { Text("保存") }
             }
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { paddingValues ->
+        }
+    ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                top = paddingValues.calculateTopPadding() + 8.dp,
-                end = 16.dp,
-                bottom = paddingValues.calculateBottomPadding() + 12.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+            contentPadding = PaddingValues(start = AppDimens.PageHorizontalPadding,
+                end = AppDimens.PageHorizontalPadding, bottom = AppDimens.PageBottomPadding)
         ) {
-            item(key = "mode_list") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ScheduleModeRow(
-                        title = "节假日 + 双休",
-                        summary = "周六、周日和节假日",
-                        selected = selectedMode == RestScheduleMode.HOLIDAY_AND_WEEKEND,
-                        onClick = {
-                            selectedMode = RestScheduleMode.HOLIDAY_AND_WEEKEND
-                            errorText = null
-                        }
-                    )
-                    ScheduleModeRow(
-                        title = "节假日 + 单休",
-                        summary = "每周 ${singleRestDay.displayText()} 和节假日",
-                        selected = selectedMode == RestScheduleMode.HOLIDAY_AND_SINGLE_DAY_OFF,
-                        onClick = {
-                            selectedMode = RestScheduleMode.HOLIDAY_AND_SINGLE_DAY_OFF
-                            errorText = null
-                        }
-                    )
-                    ScheduleModeRow(
-                        title = "节假日 + 大小周",
-                        summary = "本周按${anchorWeekType.displayText()}计算",
-                        selected = selectedMode == RestScheduleMode.HOLIDAY_AND_ALTERNATING_WEEK,
-                        onClick = {
-                            selectedMode = RestScheduleMode.HOLIDAY_AND_ALTERNATING_WEEK
-                            errorText = null
-                        }
-                    )
-                    ScheduleModeRow(
-                        title = "周期排班",
-                        summary = "${cycleDaysText.ifBlank { "0" }} 天一个周期",
-                        selected = selectedMode == RestScheduleMode.HOLIDAY_AND_CYCLE,
-                        onClick = {
-                            selectedMode = RestScheduleMode.HOLIDAY_AND_CYCLE
-                            errorText = null
-                        }
-                    )
-                    ScheduleModeRow(
-                        title = "完全自定义",
-                        summary = "未来 30 天",
-                        selected = selectedMode == RestScheduleMode.CUSTOM,
-                        onClick = {
-                            selectedMode = RestScheduleMode.CUSTOM
-                            errorText = null
-                        }
-                    )
+            item("modes") {
+                SectionHeading("选择规则", first = true)
+                ModeChoices(draft) { draft = draft.copy(mode = it) }
+            }
+            item("parameters") {
+                SectionHeading(if (draft.mode == RestScheduleMode.CUSTOM) "自定义休息日期" else "规则参数")
+                if (draft.mode == RestScheduleMode.CUSTOM) {
+                    CustomCalendar(draft.today, draft.custom) { draft = draft.copy(custom = draft.custom.toggle(it)) }
+                } else {
+                    RuleParameters(draft) { draft = it }
                 }
             }
-
-            item(key = "selected_settings") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HorizontalDivider()
-                    when (selectedMode) {
-                        RestScheduleMode.HOLIDAY_AND_WEEKEND -> {
-                            Text(
-                                text = "选择后，今天命中节假日数据、周六或周日时视为休息日。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        RestScheduleMode.HOLIDAY_AND_SINGLE_DAY_OFF -> {
-                            Text(text = "每周休息日", style = MaterialTheme.typography.titleSmall)
-                            DayOfWeekSelector(
-                                selectedDays = setOf(singleRestDay),
-                                onToggle = { singleRestDay = it }
-                            )
-                        }
-
-                        RestScheduleMode.HOLIDAY_AND_ALTERNATING_WEEK -> {
-                            Text(text = "大周休息日", style = MaterialTheme.typography.titleSmall)
-                            DayOfWeekSelector(
-                                selectedDays = largeWeekRestDays,
-                                onToggle = { day ->
-                                    largeWeekRestDays =
-                                        largeWeekRestDays.toggle(day).ifEmpty { setOf(day) }
+            if (cycle && isFormValid) {
+                val days = requireNotNull(draft.days)
+                val current = requireNotNull(draft.current)
+                item("cycle_heading") { SectionHeading("周期作息安排") }
+                items(days, key = { "cycle_$it" }) { offset ->
+                    val index = (current - 1 + offset) % days + 1
+                    val date = draft.today.plusDays(offset.toLong())
+                    SettingsRowContainer(offset == 0, offset == days - 1) {
+                        SettingsSwitchPreference(
+                            value = index in draft.rests,
+                            onValueChange = { draft = draft.copy(rests = draft.rests.toggle(index)) },
+                            title = {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("周期第 $index 天")
+                                    if (offset == 0) StatusPill("今天", MaterialTheme.colorScheme.primaryContainer)
                                 }
-                            )
-                            Text(text = "小周休息日", style = MaterialTheme.typography.titleSmall)
-                            DayOfWeekSelector(
-                                selectedDays = smallWeekRestDays,
-                                onToggle = { day ->
-                                    smallWeekRestDays =
-                                        smallWeekRestDays.toggle(day).ifEmpty { setOf(day) }
-                                }
-                            )
-                            Text(text = "本周类型", style = MaterialTheme.typography.titleSmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                WeekTypeChip(
-                                    text = "大周",
-                                    selected = anchorWeekType == AlternatingWeekType.LARGE,
-                                    onClick = { anchorWeekType = AlternatingWeekType.LARGE }
-                                )
-                                WeekTypeChip(
-                                    text = "小周",
-                                    selected = anchorWeekType == AlternatingWeekType.SMALL,
-                                    onClick = { anchorWeekType = AlternatingWeekType.SMALL }
-                                )
-                            }
-                        }
-
-                        RestScheduleMode.HOLIDAY_AND_CYCLE -> {
-                            NumericTextField(
-                                value = cycleDaysText,
-                                onValueChange = { cycleDaysText = it },
-                                label = "周期天数"
-                            )
-                            NumericTextField(
-                                value = todayIndexText,
-                                onValueChange = { todayIndexText = it },
-                                label = "今天是周期第几天"
-                            )
-                        }
-
-                        RestScheduleMode.CUSTOM -> {
-                            Text(
-                                text = "选择要休息的日期",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                        }
-                    }
-                    errorText?.let {
-                        Text(
-                            text = it,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            }
-
-            if (selectedMode == RestScheduleMode.HOLIDAY_AND_CYCLE) {
-                val cycleDays = cycleDaysText.toIntOrNull()
-                val todayIndex = todayIndexText.toIntOrNull()
-                if (cycleDays != null && todayIndex != null && cycleDays >= 1 && todayIndex in 1..cycleDays) {
-                    val cycleDates = (0L until cycleDays.toLong()).map { today.plusDays(it) }
-                    items(
-                        items = cycleDates,
-                        key = { "cycle_$it" }
-                    ) { date ->
-                        val cycleIndex = date.cycleIndex(
-                            today = today,
-                            todayIndex = todayIndex,
-                            cycleDays = cycleDays
-                        )
-                        ScheduleDateRow(
-                            date = date,
-                            today = today,
-                            summary = "周期第 $cycleIndex 天",
-                            checked = cycleIndex in cycleRestIndexes,
-                            checkedText = "休息",
-                            uncheckedText = "上班",
-                            onCheckedChange = { checked ->
-                                cycleRestIndexes = if (checked) {
-                                    cycleRestIndexes + cycleIndex
-                                } else {
-                                    cycleRestIndexes - cycleIndex
-                                }
+                            },
+                            summary = {
+                                val status = if (index in draft.rests) "休息" else "上班"
+                                Text("$status · 参考 ${date.monthValue} 月 ${date.dayOfMonth} 日 ${date.dayOfWeek.displayText()}")
                             }
                         )
                     }
-                }
-            }
-
-            if (selectedMode == RestScheduleMode.CUSTOM) {
-                items(
-                    items = futureDates,
-                    key = { "custom_$it" }
-                ) { date ->
-                    ScheduleDateRow(
-                        date = date,
-                        today = today,
-                        summary = if (date in customRestDates) "已标记为休息日" else "未标记",
-                        checked = date in customRestDates,
-                        checkedText = "休息",
-                        uncheckedText = "上班",
-                        onCheckedChange = { checked ->
-                            customRestDates = if (checked) {
-                                customRestDates + date
-                            } else {
-                                customRestDates - date
-                            }
-                        }
-                    )
+                    if (offset < days - 1) Spacer(Modifier.height(AppDimens.GroupItemGap))
                 }
             }
         }
@@ -403,136 +219,105 @@ fun RestScheduleScreen(
 }
 
 @Composable
-private fun ScheduleModeRow(
+private fun ModeChoices(draft: ScheduleDraft, select: (RestScheduleMode) -> Unit) {
+    val modes = RestScheduleMode.entries
+    SettingsGroup(modes.size, Modifier.selectableGroup(), active = { modes[it] == draft.mode }) { index ->
+        val mode = modes[index]
+        val (title, summary) = when (mode) {
+            RestScheduleMode.HOLIDAY_AND_WEEKEND -> "节假日 + 双休" to "周六、周日和法定节假日休息"
+            RestScheduleMode.HOLIDAY_AND_SINGLE_DAY_OFF -> "节假日 + 单休" to
+                "每周${draft.single.displayText()}和法定节假日休息"
+            RestScheduleMode.HOLIDAY_AND_ALTERNATING_WEEK -> "节假日 + 大小周" to
+                "本周按${draft.week.displayText()}计算，叠加法定节假日"
+            RestScheduleMode.HOLIDAY_AND_CYCLE -> "节假日 + 周期排班" to
+                "${draft.days ?: "N"} 天一个循环，叠加法定节假日"
+            RestScheduleMode.CUSTOM -> "完全自定义" to "只看手动标记，不叠加节假日和调休"
+        }
+        SettingsRadioPreference(title, summary, draft.mode == mode) { select(mode) }
+    }
+}
+
+@Composable
+private fun RuleParameters(draft: ScheduleDraft, update: (ScheduleDraft) -> Unit) {
+    val context = LocalContext.current
+    fun adjust(days: Set<DayOfWeek>, day: DayOfWeek): Set<DayOfWeek> {
+        return days.toggle(day).ifEmpty {
+            Toast.makeText(context, "每组至少保留 1 个休息日", Toast.LENGTH_SHORT).show()
+            days
+        }
+    }
+    AppCard {
+        when (draft.mode) {
+            RestScheduleMode.HOLIDAY_AND_WEEKEND -> Text("法定节假日或周六、周日视为休息日。")
+            RestScheduleMode.HOLIDAY_AND_SINGLE_DAY_OFF -> {
+                Weekdays("每周休息日", setOf(draft.single), singleChoice = true) { update(draft.copy(single = it)) }
+            }
+            RestScheduleMode.HOLIDAY_AND_ALTERNATING_WEEK -> {
+                Text("本周类型", style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AlternatingWeekType.entries.forEach {
+                        FilterChip(
+                            selected = draft.week == it,
+                            onClick = { update(draft.copy(week = it)) },
+                            modifier = Modifier.semantics { role = Role.RadioButton },
+                            label = { Text(it.displayText()) }
+                        )
+                    }
+                }
+                Weekdays("大周休息日", draft.large) { update(draft.copy(large = adjust(draft.large, it))) }
+                Weekdays("小周休息日", draft.small) { update(draft.copy(small = adjust(draft.small, it))) }
+            }
+            RestScheduleMode.HOLIDAY_AND_CYCLE -> {
+                val days = draft.days
+                val hint = when {
+                    days == null -> "请输入 1 到 $MAX_CYCLE_DAYS 之间的整数"
+                    draft.rests.any { it > days } -> "保存后将移除超出周期范围的休息日"
+                    else -> "每个周期最多 $MAX_CYCLE_DAYS 天"
+                }
+                NumericField("周期天数", draft.length, days == null, hint) { update(draft.copy(length = it)) }
+                NumericField("今天是周期第几天", draft.index, days != null && draft.current == null,
+                    if (days == null) "请先填写有效周期" else "请输入 1 到 $days 之间的整数") {
+                    update(draft.copy(index = it))
+                }
+            }
+            RestScheduleMode.CUSTOM -> Unit
+        }
+        Text("调休上班日优先于节假日和本地排班。", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun NumericField(label: String, value: String, error: Boolean, hint: String, change: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = { if (it.all(Char::isDigit)) change(it) }, label = { Text(label) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(AppDimens.InputCornerRadius),
+        isError = error, supportingText = { Text(hint) }
+    )
+}
+
+@Composable
+private fun Weekdays(
     title: String,
-    summary: String,
-    selected: Boolean,
-    onClick: () -> Unit
+    selected: Set<DayOfWeek>,
+    singleChoice: Boolean = false,
+    toggle: (DayOfWeek) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.Top
+    Text(title, style = MaterialTheme.typography.titleSmall)
+    FlowRow(
+        modifier = if (singleChoice) Modifier.selectableGroup() else Modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Spacer(modifier = Modifier.width(8.dp))
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(top = 2.dp)
-        ) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DayOfWeekSelector(
-    selectedDays: Set<DayOfWeek>,
-    onToggle: (DayOfWeek) -> Unit
-) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DayOfWeek.entries.forEach { day ->
             FilterChip(
-                selected = day in selectedDays,
-                onClick = { onToggle(day) },
+                selected = day in selected,
+                onClick = { toggle(day) },
+                modifier = if (singleChoice) Modifier.semantics { role = Role.RadioButton } else Modifier,
                 label = { Text(day.displayText()) }
             )
         }
     }
 }
 
-@Composable
-private fun WeekTypeChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(text) }
-    )
-}
-
-@Composable
-private fun NumericTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { onValueChange(it.filter(Char::isDigit)) },
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth()
-    )
-}
-
-@Composable
-private fun ScheduleDateRow(
-    date: LocalDate,
-    today: LocalDate,
-    summary: String,
-    checked: Boolean,
-    checkedText: String,
-    uncheckedText: String,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = date.displayDate(today),
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Text(
-            text = if (checked) checkedText else uncheckedText,
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
-    }
-}
-
-private fun LocalDate.cycleIndex(today: LocalDate, todayIndex: Int, cycleDays: Int): Int {
-    val daysBetween = ChronoUnit.DAYS.between(today, this)
-    return floorMod(todayIndex - 1L + daysBetween, cycleDays.toLong()).toInt() + 1
-}
-
-private fun LocalDate.displayDate(today: LocalDate): String {
-    return if (this == today) {
-        "今天"
-    } else {
-        format(dateFormatter)
-    }
-}
-
-private fun Set<DayOfWeek>.toggle(day: DayOfWeek): Set<DayOfWeek> {
-    return if (day in this) this - day else this + day
-}
-
-private fun floorMod(x: Long, y: Long): Long = ((x % y) + y) % y
-
-private val dateFormatter: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("M 月 d 日，EEEE", Locale.CHINA)
+private fun <T> Set<T>.toggle(value: T) = if (value in this) this - value else this + value

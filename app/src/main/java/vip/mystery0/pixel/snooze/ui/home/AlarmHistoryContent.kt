@@ -1,47 +1,37 @@
 package vip.mystery0.pixel.snooze.ui.home
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import vip.mystery0.pixel.snooze.history.AlarmHistoryRepository
-import vip.mystery0.pixel.snooze.history.AlarmHistorySnapshot
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import vip.mystery0.pixel.snooze.history.AlarmHistoryRepository
+import vip.mystery0.pixel.snooze.history.AlarmHistorySnapshot
+import vip.mystery0.pixel.snooze.ui.component.*
+import vip.mystery0.pixel.snooze.ui.theme.AppDimens
 
 @Composable
-internal fun AlarmHistoryContent(
-    snapshot: AlarmHistorySnapshot,
-    listenerEnabled: Boolean,
-    onOpenListenerSettings: () -> Unit
-) {
-    var showAllSkips by rememberSaveable { mutableStateOf(false) }
-    var showNotifications by rememberSaveable { mutableStateOf(false) }
-    var selectedRecord by remember { mutableStateOf<HistoryRecord?>(null) }
+internal fun AlarmHistoryContent(snapshot: AlarmHistorySnapshot, today: LocalDate, onOpen: (HistoryRecord) -> Unit) {
     val skips = snapshot.skipEvents.map {
         HistoryRecord(it.timestamp, it.packageName, it.title, it.text, "已发送跳过操作", null, true)
     }
@@ -57,86 +47,23 @@ internal fun AlarmHistoryContent(
         )
     }
 
-    HistoryCard("自动跳过闹钟记录", "最近保存 ${skips.size} 条 · 记录跳过操作，不代表响铃确认") {
-        if (skips.isEmpty()) {
-            HistoryEmptyState(
-                "还没有跳过记录",
-                "今天是休息日且收到符合条件的闹钟通知后，发送的跳过操作会显示在这里。",
-                listenerEnabled, onOpenListenerSettings
-            )
-        } else {
-            val visibleRecords = if (showAllSkips) skips else skips.take(3)
-            visibleRecords.forEachIndexed { index, record ->
-                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                HistoryRecordRow(record) { selectedRecord = record }
-            }
-            if (skips.size > 3) {
-                TextButton(onClick = { showAllSkips = !showAllSkips }) {
-                    Text(if (showAllSkips) "收起记录" else "查看其余 ${skips.size - 3} 条")
-                }
-            }
-        }
+    SectionHeading("自动跳过记录", skips.size.toString())
+    if (skips.isEmpty()) {
+        InlineEmptyState("还没有跳过记录", "今天是休息日且收到符合条件的闹钟通知后，发送的跳过操作会记录在这里。")
+    } else {
+        RecordGroup(skips, today, 3, onOpen)
+        Text("记录仅代表已发送跳过操作，不代表系统闹钟最终响铃状态。", Modifier.padding(start = 4.dp, top = 8.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-
-    HistoryCard(
-        "最近 ${AlarmHistoryRepository.MAX_NOTIFICATION_EVENT_COUNT} 次闹钟通知",
-        "通知处理详情 · 用于排查未跳过的原因"
-    ) {
-        if (notifications.isEmpty()) {
-            HistoryEmptyState(
-                "尚未收到闹钟通知",
-                "收到目标时钟应用的通知后，这里会保留最近的处理结果和原因。",
-                listenerEnabled, onOpenListenerSettings
-            )
-        } else {
-            if (!showNotifications) {
-                val latest = notifications.first()
-                Text("最近一次 · ${latest.timestamp.historyTime()}", style = MaterialTheme.typography.labelMedium)
-                Text(latest.result, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    latest.reason.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
-            } else {
-                notifications.forEachIndexed { index, record ->
-                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    HistoryRecordRow(record) { selectedRecord = record }
-                }
-            }
-            TextButton(onClick = { showNotifications = !showNotifications }) {
-                Text(if (showNotifications) "收起通知详情" else "展开 ${notifications.size} 条通知")
-            }
-        }
-    }
-
-    selectedRecord?.let { record ->
-        AlertDialog(
-            onDismissRequest = { selectedRecord = null },
-            title = { Text("记录详情") },
-            text = {
-                SelectionContainer {
-                    Column(
-                        modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        HistoryDetailField("处理结果", record.result)
-                        record.reason?.let { HistoryDetailField("处理原因", it) }
-                        HistoryDetailField("记录时间", record.timestamp.historyTime(exact = true))
-                        HistoryDetailField("来源包名", record.packageName)
-                        HistoryDetailField("通知标题", record.title)
-                        HistoryDetailField("通知正文", record.text)
-                        if (record.sent) Text("此记录表示跳过操作已发送，不代表已确认系统闹钟最终状态。")
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { selectedRecord = null }) { Text("关闭") } }
-        )
+    SectionHeading("最近 ${AlarmHistoryRepository.MAX_NOTIFICATION_EVENT_COUNT} 次闹钟通知")
+    if (notifications.isEmpty()) {
+        InlineEmptyState("尚未收到闹钟通知", "收到目标时钟应用的通知后，这里会保留最近的处理结果和原因。")
+    } else {
+        RecordGroup(notifications, today, 1, onOpen)
     }
 }
 
-private data class HistoryRecord(
+internal data class HistoryRecord(
     val timestamp: Long,
     val packageName: String,
     val title: String?,
@@ -144,60 +71,105 @@ private data class HistoryRecord(
     val result: String,
     val reason: String?,
     val sent: Boolean
-)
+) : HomeDialogState
 
 @Composable
-private fun HistoryCard(title: String, subtitle: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        tonalElevation = 1.dp,
-        shape = MaterialTheme.shapes.medium
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            content()
+private fun RecordGroup(records: List<HistoryRecord>, today: LocalDate, limit: Int, onOpen: (HistoryRecord) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val extra = records.size - limit
+    val visible = if (expanded) records else records.take(limit)
+    val colors = MaterialTheme.colorScheme
+    SettingsGroup(visible.size + if (extra > 0) 1 else 0) { index ->
+        if (index == visible.size) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = AppDimens.MinTouchTarget)
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .padding(horizontal = AppDimens.RowHorizontalPadding, vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = when {
+                        expanded -> if (limit == 1) "收起通知详情" else "收起记录"
+                        limit == 1 -> "展开其余 $extra 条通知"
+                        else -> "查看其余 $extra 条"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.primary
+                )
+            }
+        } else {
+            val record = visible[index]
+            SettingsPreference(
+                title = {
+                    val label = listOfNotNull(record.title, record.text).firstOrNull { it.isNotBlank() }
+                    Text(label ?: "无标题闹钟通知", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                },
+                summary = {
+                    record.reason?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(record.timestamp.historyTime(today), style = MaterialTheme.typography.bodySmall)
+                },
+                onClick = { onOpen(record) },
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val label = if (record.sent) "已发送" else if (record.result == "未执行跳过") "未跳过" else "未知"
+                        StatusPill(label, if (record.sent) colors.secondaryContainer else colors.surfaceContainerHighest)
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
+                    }
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun HistoryRecordRow(record: HistoryRecord, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "查看记录详情", onClick = onClick).padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            listOfNotNull(record.title, record.text).firstOrNull { it.isNotBlank() } ?: "无标题闹钟通知",
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 2, overflow = TextOverflow.Ellipsis
-        )
-        Surface(
-            color = if (record.sent) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            shape = MaterialTheme.shapes.small
-        ) {
-            Text(record.result, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
-        }
-        record.reason?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(record.timestamp.historyTime(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("查看详情", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-@Composable
-private fun HistoryEmptyState(title: String, description: String, listenerEnabled: Boolean, onOpenSettings: () -> Unit) {
-    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyMedium)
-        Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (!listenerEnabled) {
-            Text("通知监听尚未开启，无法接收并处理闹钟通知。", style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = onOpenSettings) { Text("开启通知监听") }
-        }
-    }
+internal fun HistoryRecordDetailDialog(record: HistoryRecord, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val time = record.timestamp.historyTime(LocalDate.now(), exact = true)
+    val fields = listOf("来源包名" to record.packageName, "通知标题" to record.title, "通知正文" to record.text)
+    AlertDialog(
+        shape = RoundedCornerShape(AppDimens.DialogRadius),
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("记录详情", Modifier.weight(1f))
+                IconButton(onClick = {
+                    val info = buildString {
+                        appendLine(record.result)
+                        record.reason?.let { appendLine(it) }
+                        appendLine(time)
+                        fields.forEach { (label, value) -> appendLine("$label：${value ?: "未提供"}") }
+                    }
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("闹钟排查信息", info))
+                    Toast.makeText(context, "已复制排查信息", Toast.LENGTH_SHORT).show()
+                }) { Icon(Icons.Rounded.ContentCopy, "复制排查信息") }
+            }
+        },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatusPill(record.result, if (record.sent) colors.secondaryContainer else colors.surfaceContainerHighest)
+                Text(time)
+                SelectionContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        record.reason?.let { HistoryDetailField("处理原因", it) }
+                        Surface(shape = RoundedCornerShape(AppDimens.InputCornerRadius), color = colors.surfaceContainerHighest) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                fields.forEach { (label, value) -> HistoryDetailField(label, value) }
+                            }
+                        }
+                    }
+                }
+                if (record.sent) Text("此记录仅表示已发送跳过操作，不代表已确认系统闹钟最终状态。")
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+    )
 }
 
 @Composable
@@ -208,10 +180,9 @@ private fun HistoryDetailField(label: String, value: String?) {
     }
 }
 
-private fun Long.historyTime(exact: Boolean = false): String {
+private fun Long.historyTime(today: LocalDate, exact: Boolean = false): String {
     val time = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault())
     if (exact) return time.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss XXX"))
-    val today = LocalDate.now()
     val day = when (time.toLocalDate()) {
         today -> "今天"
         today.minusDays(1) -> "昨天"
