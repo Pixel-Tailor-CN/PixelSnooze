@@ -2,6 +2,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_description"
     android:initialLayout="@layout/glance_default_loading_layout"
+    android:previewImage="@drawable/widget_holiday_snooze_preview"
     android:minWidth="60dp"
     android:minHeight="60dp"
     android:minResizeWidth="60dp"
